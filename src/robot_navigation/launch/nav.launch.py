@@ -6,6 +6,7 @@ from launch_ros.substitutions import FindPackageShare
 
 
 def generate_launch_description():
+    # 声明参数
     params = LaunchConfiguration("params_file")
     map_file = LaunchConfiguration("map")
     use_sim_time = LaunchConfiguration("use_sim_time")
@@ -13,9 +14,11 @@ def generate_launch_description():
     use_zone_filters = LaunchConfiguration("use_zone_filters")
     zone_filter_params_file = LaunchConfiguration("zone_filter_params_file")
     footprint_file = LaunchConfiguration("footprint_file")
+    # 定位
     localization_launch = PathJoinSubstitution(
         [FindPackageShare("nav2_bringup"), "launch", "localization_launch.py"]
     )
+    # 导航
     navigation_launch = PathJoinSubstitution(
         [FindPackageShare("robot_navigation"), "launch", "navigation_no_docking.launch.py"]
     )
@@ -47,6 +50,7 @@ def generate_launch_description():
                 "zone_filter_params_file", default_value=default_zone_filter_params
             ),
             DeclareLaunchArgument("footprint_file", default_value=default_footprint_file),
+            # 拉起【定位栈】
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(localization_launch),
                 launch_arguments={
@@ -58,8 +62,10 @@ def generate_launch_description():
                 }.items(),
             ),
             TimerAction(
+                # 等待 5 秒
                 period=navigation_start_delay,
                 actions=[
+                    # 拉起【导航栈】
                     IncludeLaunchDescription(
                         PythonLaunchDescriptionSource(navigation_launch),
                         launch_arguments={

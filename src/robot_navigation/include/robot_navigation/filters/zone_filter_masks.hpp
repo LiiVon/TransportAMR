@@ -24,7 +24,7 @@ namespace robot_navigation
   {
     std::filesystem::path yaml_path;
     std::filesystem::path image_path;
-    std::string map_name;
+    std::string map_name; 
     int width = 0;
     int height = 0;
     double resolution = 0.0;
