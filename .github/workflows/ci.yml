@@ -42,6 +42,9 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q src tools
 
+      - name: Report repository statistics
+        run: python tools/repo_stats.py
+
   ros2-build-test:
     name: ROS 2 Jazzy build and test
     runs-on: ubuntu-24.04
