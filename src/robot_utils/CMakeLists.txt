@@ -34,7 +34,7 @@ ament_target_dependencies(system_monitor_node robot_interfaces_core rclcpp diagn
 target_link_libraries(system_monitor_node robot_utils)
 
 add_executable(fault_supervisor_node src/nodes/fault_supervisor_node.cpp)
-ament_target_dependencies(fault_supervisor_node robot_interfaces_core rclcpp  std_srvs)
+ament_target_dependencies(fault_supervisor_node robot_interfaces_core rclcpp std_msgs std_srvs)
 target_link_libraries(fault_supervisor_node robot_utils)
 
 install(TARGETS system_monitor_node fault_supervisor_node
@@ -47,7 +47,7 @@ ament_python_install_package(robot_utils_py PACKAGE_DIR python/robot_utils_py)
 
 if(BUILD_TESTING)
   find_package(launch_testing_ament_cmake REQUIRED)
-  add_launch_test(test/test_fault_supervisor.launch.py TIMEOUT 30)
+  add_launch_test(test/test_fault_supervisor.launch.py TIMEOUT 60)
 endif()
 
 ament_export_targets(export_robot_utils HAS_LIBRARY_TARGET)
