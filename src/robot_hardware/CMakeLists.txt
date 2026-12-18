@@ -78,6 +78,7 @@ install(FILES robot_hardware_plugins.xml
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  find_package(launch_testing_ament_cmake REQUIRED)
   ament_add_gtest(chassis_packet_test test/chassis_packet_test.cpp)
   target_link_libraries(chassis_packet_test robot_hardware_backends)
 
@@ -88,6 +89,7 @@ if(BUILD_TESTING)
   target_link_libraries(chassis_hardware_interface_test robot_chassis_hardware)
   ament_target_dependencies(chassis_hardware_interface_test
     robot_interfaces_core hardware_interface rclcpp rclcpp_lifecycle)
+  add_launch_test(test/test_chassis_driver_deadman.launch.py TIMEOUT 30)
 endif()
 
 ament_export_include_directories(include)

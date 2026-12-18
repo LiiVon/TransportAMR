@@ -13,6 +13,9 @@ def generate_launch_description():
     default_source = LaunchConfiguration("default_source")
     watchdog_timeout_ms = LaunchConfiguration("watchdog_timeout_ms")
     dynamic_angular_limit_radps = LaunchConfiguration("dynamic_angular_limit_radps")
+    require_safety_state = LaunchConfiguration("require_safety_state")
+    safety_state_timeout_ms = LaunchConfiguration("safety_state_timeout_ms")
+    safety_state_startup_grace_ms = LaunchConfiguration("safety_state_startup_grace_ms")
     twist_mux_config = LaunchConfiguration("twist_mux_config")
     mux_output_topic = LaunchConfiguration("mux_output_topic")
 
@@ -27,6 +30,9 @@ def generate_launch_description():
             DeclareLaunchArgument("default_source", default_value="teleop"),
             DeclareLaunchArgument("watchdog_timeout_ms", default_value="500"),
             DeclareLaunchArgument("dynamic_angular_limit_radps", default_value="0.6"),
+            DeclareLaunchArgument("require_safety_state", default_value="true"),
+            DeclareLaunchArgument("safety_state_timeout_ms", default_value="1000"),
+            DeclareLaunchArgument("safety_state_startup_grace_ms", default_value="2000"),
             DeclareLaunchArgument("twist_mux_config", default_value=default_twist_mux_config),
             DeclareLaunchArgument("mux_output_topic", default_value=topics.kCmdVelMuxed),
             Node(
@@ -47,6 +53,9 @@ def generate_launch_description():
                         "default_source": default_source,
                         "watchdog_timeout_ms": watchdog_timeout_ms,
                         "dynamic_angular_limit_radps": dynamic_angular_limit_radps,
+                        "require_safety_state": require_safety_state,
+                        "safety_state_timeout_ms": safety_state_timeout_ms,
+                        "safety_state_startup_grace_ms": safety_state_startup_grace_ms,
                         "use_sim_time": use_sim_time,
                     }
                 ],
@@ -61,6 +70,9 @@ def generate_launch_description():
                         "default_source": default_source,
                         "watchdog_timeout_ms": watchdog_timeout_ms,
                         "dynamic_angular_limit_radps": dynamic_angular_limit_radps,
+                        "require_safety_state": require_safety_state,
+                        "safety_state_timeout_ms": safety_state_timeout_ms,
+                        "safety_state_startup_grace_ms": safety_state_startup_grace_ms,
                         "use_sim_time": use_sim_time,
                     }
                 ],

@@ -86,6 +86,12 @@ public:
     wheel_base_m_ = declare_parameter<double>("wheel_base_m", 0.42);
     track_width_m_ = declare_parameter<double>("track_width_m", 0.43);
     io_timeout_ms_ = declare_parameter<int>("io_timeout_ms", 500);
+    cmd_vel_timeout_ms_ = declare_parameter<int>("cmd_vel_timeout_ms", 500);
+    if (cmd_vel_timeout_ms_ <= 0)
+    {
+      RCLCPP_WARN(get_logger(), "cmd_vel_timeout_ms must be > 0, using 500");
+      cmd_vel_timeout_ms_ = 500;
+    }
 
     // 声明底盘系统适配器的相关参数，包括校准配置文件名、运动学模型名称、协议类型，以及轮子直径、轴距、轮距等参数
     Config adapter_config;
@@ -158,6 +164,7 @@ public:
 
     last_update_ = now();
     last_packet_stamp_ = now();
+    last_cmd_vel_stamp_ = now();
     OpenBackend();
     timer_ = create_wall_timer(20ms,
                                [this]()
@@ -200,10 +207,17 @@ private:
   // 接收 ROS 2 的速度指令，将指令转换成项目内部的底盘指令，再发送给底盘后端
   void HandleCommand(const geometry_msgs::msg::Twist &cmd)
   {
-    // 提取上层发来的速度
+    // 提取上层发来的速度，并刷新最终速度链路的 deadman 时间戳。
     cmd_.linear_x_mps = cmd.linear.x;
     cmd_.linear_y_mps = cmd.linear.y;
     cmd_.angular_z_radps = cmd.angular.z;
+    have_cmd_vel_ = true;
+    last_cmd_vel_stamp_ = now();
+    if (command_timeout_active_)
+    {
+      command_timeout_active_ = false;
+      RCLCPP_INFO(get_logger(), "cmd_vel recovered after timeout");
+    }
 
     // 检查底盘是否可用
     if (!backend_open_)
@@ -276,6 +290,7 @@ private:
     const double dt = std::max(0.001, (stamp - last_update_).seconds());
     last_update_ = stamp;
 
+    EnforceCommandTimeout(stamp);
     ReadChassisSystem(dt, stamp);
     IntegrateWheelOdometry(dt);
 
@@ -285,6 +300,48 @@ private:
       PublishImu(stamp);
     }
     PublishState(stamp);
+  }
+
+  // 最终速度链路 deadman：超过超时时间没有收到最终 /cmd_vel 时周期性写零。
+  void EnforceCommandTimeout(const rclcpp::Time &stamp)
+  {
+    if (!have_cmd_vel_)
+    {
+      return;
+    }
+    const auto age_ms = (stamp - last_cmd_vel_stamp_).nanoseconds() / 1000000;
+    if (age_ms <= cmd_vel_timeout_ms_)
+    {
+      return;
+    }
+    if (!command_timeout_active_)
+    {
+      command_timeout_active_ = true;
+      RCLCPP_WARN(get_logger(),
+                  "cmd_vel timeout after %d ms; writing zero command to chassis",
+                  cmd_vel_timeout_ms_);
+    }
+    if (!backend_open_)
+    {
+      return;
+    }
+    if (last_zero_write_stamp_.nanoseconds() != 0)
+    {
+      const auto zero_age_ms =
+          (stamp - last_zero_write_stamp_).nanoseconds() / 1000000;
+      if (zero_age_ms < 100)
+      {
+        return;
+      }
+    }
+    std::string error;
+    if (!chassis_adapter_->Write(Command{}, &error))
+    {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                           "%s zero command write failed during cmd_vel timeout: %s",
+                           backend_name_.c_str(), error.c_str());
+    }
+    last_zero_write_stamp_ = stamp;
   }
 
   // 读取底盘系统状态，包括底盘位置、速度、轮子转速、电池电压等信息，并更新系统状态结构体
@@ -425,13 +482,15 @@ private:
     state.battery_voltage = system_state_.battery_voltage;
     state.linear_velocity = system_state_.linear_x_mps;
     state.angular_velocity = system_state_.angular_z_radps;
+    const std::string command_health =
+        command_timeout_active_ ? ":cmd_vel_timeout" : ":cmd_vel_ok";
     state.status = backend_open_
-                       ? system_state_.hardware_status + ":" + control_mode_ +
+                       ? system_state_.hardware_status + ":" + control_mode_ + command_health +
                              ":wheels_rpm=" + std::to_string(system_state_.wheel_speeds.rpm[0]) +
                              "," + std::to_string(system_state_.wheel_speeds.rpm[1]) + "," +
                              std::to_string(system_state_.wheel_speeds.rpm[2]) + "," +
                              std::to_string(system_state_.wheel_speeds.rpm[3])
-                       : "backend_unavailable:" + control_mode_;
+                       : "backend_unavailable:" + control_mode_ + command_health;
 
     state_publisher_->publish(state);
   }
@@ -465,11 +524,16 @@ private:
   std::string odom_topic_;  // 里程计话题名称
   std::string imu_source_;  // IMU 数据来源，如 "auto"、"synthetic"、"none" 等
   int io_timeout_ms_;  // 底盘通信的超时时间，单位为毫秒
+  int cmd_vel_timeout_ms_ = 500;  // 最终速度指令 deadman 超时，单位为毫秒
   bool publish_tf_;  // 是否发布 TF 坐标变换
   bool publish_odom_;  // 是否发布里程计数据
   bool publish_synthetic_imu_ = false;  // 是否发布合成的 IMU 数据
   bool backend_open_ = false;  // 是否打开了底盘后端
   bool connected_ = false;  // 底盘是否已连接
+  bool have_cmd_vel_ = false;
+  bool command_timeout_active_ = false;
+  rclcpp::Time last_cmd_vel_stamp_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_zero_write_stamp_{0, 0, RCL_ROS_TIME};
   double wheel_x_ = 0.0;  // 轮子的X坐标
   double wheel_y_ = 0.0;  // 轮子的Y坐标
   double wheel_yaw_ = 0.0;  // 轮子的航向角（弧度）

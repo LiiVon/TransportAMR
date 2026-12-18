@@ -37,6 +37,10 @@ public:
     watchdog_timeout_ms_ = declare_parameter<int>("watchdog_timeout_ms", 500);
     dynamic_angular_limit_radps_ = declare_parameter<double>("dynamic_angular_limit_radps", 0.6);
     takeover_timeout_ms_ = declare_parameter<int>("takeover_timeout_ms", 500);
+    require_safety_state_ = declare_parameter<bool>("require_safety_state", true);
+    safety_state_timeout_ms_ = declare_parameter<int>("safety_state_timeout_ms", 1000);
+    safety_state_startup_grace_ms_ =
+        declare_parameter<int>("safety_state_startup_grace_ms", 2000);
     if (watchdog_timeout_ms_ <= 0)
     {
       RCLCPP_WARN(get_logger(), "watchdog_timeout_ms must be > 0, using 500");
@@ -47,6 +51,17 @@ public:
       RCLCPP_WARN(get_logger(), "takeover_timeout_ms must be > 0, using 500");
       takeover_timeout_ms_ = 500;
     }
+    if (safety_state_timeout_ms_ <= 0)
+    {
+      RCLCPP_WARN(get_logger(), "safety_state_timeout_ms must be > 0, using 1000");
+      safety_state_timeout_ms_ = 1000;
+    }
+    if (safety_state_startup_grace_ms_ < 0)
+    {
+      RCLCPP_WARN(get_logger(), "safety_state_startup_grace_ms must be >= 0, using 2000");
+      safety_state_startup_grace_ms_ = 2000;
+    }
+    started_stamp_ = now();
 
     // 发布最终速度指令
     cmd_publisher_ = create_publisher<geometry_msgs::msg::Twist>(topics::kCmdVel, 10);
@@ -84,6 +99,8 @@ public:
         {
           runtime_safety_stop_ = msg->safety_stop;
           dynamic_speed_limit_mps_ = msg->effective_speed_limit_mps;
+          safety_state_seen_ = true;
+          safety_state_stamp_ = now();
         });
 
     // 创建急停和来源标记服务
@@ -168,6 +185,22 @@ private:
     return age_ms > watchdog_timeout_ms_;
   }
 
+  bool SafetyStateAllowsMotion() const
+  {
+    const auto stamp = now();
+    robot_teleop::SafetyStateGuardRequest request;
+    request.require_safety_state = require_safety_state_;
+    request.seen = safety_state_seen_;
+    request.safety_stop = runtime_safety_stop_;
+    request.uptime_ms = (stamp - started_stamp_).nanoseconds() / 1000000.0;
+    request.age_ms = safety_state_seen_
+                         ? (stamp - safety_state_stamp_).nanoseconds() / 1000000.0
+                         : 0.0;
+    request.timeout_ms = static_cast<double>(safety_state_timeout_ms_);
+    request.startup_grace_ms = static_cast<double>(safety_state_startup_grace_ms_);
+    return robot_teleop::SafetyStateGuardAllowsMotion(request);
+  }
+
   // 接管状态同样要看新鲜度：virtual_rc 异常退出后若继续心跳 takeover_lock，
   // twist_mux 会永久压制 nav2/tracking（BUG-05 的回归路径）。
   bool ManualTakeoverActive() const
@@ -183,10 +216,11 @@ private:
   void PublishState()
   {
     const bool takeover_active = ManualTakeoverActive();
+    const bool runtime_safety_stop = !SafetyStateAllowsMotion();
     std_msgs::msg::String active_msg;
     const std::string state_hint =
         active_source_hint_ == "twist_mux" ? "twist_mux" : "twist_mux:" + active_source_hint_;
-    active_msg.data = robot_teleop::DescribeCommandState(emergency_stop_, runtime_safety_stop_,
+    active_msg.data = robot_teleop::DescribeCommandState(emergency_stop_, runtime_safety_stop,
                                                          takeover_active, state_hint);
     active_publisher_->publish(active_msg);
 
@@ -206,10 +240,17 @@ private:
     PublishState();
 
     // 组装安全检查请求
+    const bool runtime_safety_stop = !SafetyStateAllowsMotion();
+    if (runtime_safety_stop)
+    {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                           "navigation safety state unavailable, stale, or stopped; "
+                           "forcing zero velocity");
+    }
     robot_teleop::CmdVelSafetyGateRequest gate_request;
     gate_request.input_twist = received_ ? last_twist_ : robot_teleop::MakeZeroTwist();
     gate_request.emergency_stop = emergency_stop_;
-    gate_request.runtime_safety_stop = runtime_safety_stop_;
+    gate_request.runtime_safety_stop = runtime_safety_stop;
     gate_request.input_available = received_;
     gate_request.input_fresh = !WatchdogExpired();
     gate_request.dynamic_speed_limit_mps = dynamic_speed_limit_mps_;
@@ -263,10 +304,14 @@ private:
   std::string active_source_hint_;
   int watchdog_timeout_ms_;
   int takeover_timeout_ms_;
+  bool require_safety_state_ = true;
+  int safety_state_timeout_ms_ = 1000;
+  int safety_state_startup_grace_ms_ = 2000;
   bool emergency_stop_ = false;
   bool manual_takeover_ = false;
   bool manual_takeover_received_ = false;
   bool runtime_safety_stop_ = false;
+  bool safety_state_seen_ = false;
   bool received_ = false;
   bool input_unavailable_warned_ = false;
   bool input_stale_warned_ = false;
@@ -274,6 +319,8 @@ private:
   double dynamic_angular_limit_radps_ = 0.6;
   rclcpp::Time last_stamp_;
   rclcpp::Time manual_takeover_stamp_;
+  rclcpp::Time safety_state_stamp_;
+  rclcpp::Time started_stamp_;
   geometry_msgs::msg::Twist last_twist_;
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_subscription_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr takeover_subscription_;

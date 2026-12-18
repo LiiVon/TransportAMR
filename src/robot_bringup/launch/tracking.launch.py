@@ -15,6 +15,7 @@ def generate_launch_description():
     output_json = LaunchConfiguration("output_json")
     scenario_name = LaunchConfiguration("scenario_name")
     calibration_file = LaunchConfiguration("calibration_file")
+    require_safety_state = LaunchConfiguration("require_safety_state")
     default_path = PathJoinSubstitution(
         [FindPackageShare("robot_experiments"), "paths", "demo_path.txt"]
     )
@@ -35,6 +36,7 @@ def generate_launch_description():
             DeclareLaunchArgument("output_csv", default_value="experiment_results.csv"),
             DeclareLaunchArgument("output_json", default_value="experiment_results.json"),
             DeclareLaunchArgument("use_twist_mux", default_value="true"),
+            DeclareLaunchArgument("require_safety_state", default_value="false"),
             DeclareLaunchArgument("calibration_file", default_value=default_calibration_file),
             Node(
                 package="robot_path_tracking",
@@ -60,6 +62,7 @@ def generate_launch_description():
                     "use_twist_mux": LaunchConfiguration("use_twist_mux"),
                     "default_source": "tracking",
                     "watchdog_timeout_ms": "500",
+                    "require_safety_state": require_safety_state,
                 }.items(),
             ),
             Node(

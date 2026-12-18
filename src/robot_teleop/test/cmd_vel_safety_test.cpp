@@ -135,6 +135,114 @@ namespace
     EXPECT_EQ(robot_teleop::SelectCommandSource(false, "nav2"), "nav2");
   }
 
+  TEST(CmdVelSafetyTest, SelectActiveCommandSource_AutomaticNav2WhenTeleopIsStale)
+  {
+    const std::vector<robot_teleop::CommandSourceCandidate> candidates{
+        {"nav2", 40, true},
+        {"tracking", 60, false},
+        {"teleop", 100, false},
+    };
+    EXPECT_EQ(robot_teleop::SelectActiveCommandSource("teleop", false, candidates), "nav2");
+  }
+
+  TEST(CmdVelSafetyTest, SelectActiveCommandSource_TrackingBeatsNav2WhenBothFresh)
+  {
+    const std::vector<robot_teleop::CommandSourceCandidate> candidates{
+        {"nav2", 40, true},
+        {"tracking", 60, true},
+        {"teleop", 100, false},
+    };
+    EXPECT_EQ(robot_teleop::SelectActiveCommandSource("teleop", false, candidates), "tracking");
+  }
+
+  TEST(CmdVelSafetyTest, SelectActiveCommandSource_TeleopBeatsTrackingWhenFresh)
+  {
+    const std::vector<robot_teleop::CommandSourceCandidate> candidates{
+        {"nav2", 40, true},
+        {"tracking", 60, true},
+        {"teleop", 100, true},
+    };
+    EXPECT_EQ(robot_teleop::SelectActiveCommandSource("nav2", false, candidates), "teleop");
+  }
+
+  TEST(CmdVelSafetyTest, SelectActiveCommandSource_ManualTakeoverLocksTeleop)
+  {
+    const std::vector<robot_teleop::CommandSourceCandidate> candidates{
+        {"nav2", 40, true},
+        {"tracking", 60, true},
+        {"teleop", 100, false},
+    };
+    EXPECT_EQ(robot_teleop::SelectActiveCommandSource("nav2", true, candidates), "teleop");
+  }
+
+  TEST(CmdVelSafetyTest, SelectActiveCommandSource_FallsBackToPreferredWhenNothingFresh)
+  {
+    const std::vector<robot_teleop::CommandSourceCandidate> candidates{
+        {"nav2", 40, false},
+        {"tracking", 60, false},
+        {"teleop", 100, false},
+    };
+    EXPECT_EQ(robot_teleop::SelectActiveCommandSource("teleop", false, candidates), "teleop");
+  }
+
+  TEST(CmdVelSafetyTest, SelectActiveCommandSource_PreferredSourceBreaksPriorityTie)
+  {
+    const std::vector<robot_teleop::CommandSourceCandidate> candidates{
+        {"nav2", 50, true},
+        {"tracking", 50, true},
+    };
+    EXPECT_EQ(robot_teleop::SelectActiveCommandSource("tracking", false, candidates),
+              "tracking");
+    EXPECT_EQ(robot_teleop::SelectActiveCommandSource("nav2", false, candidates), "nav2");
+  }
+
+  TEST(CmdVelSafetyTest, SafetyStateGuard_DisabledOnlyUsesExplicitStopFlag)
+  {
+    robot_teleop::SafetyStateGuardRequest request;
+    request.require_safety_state = false;
+    request.seen = false;
+    request.safety_stop = false;
+    EXPECT_TRUE(robot_teleop::SafetyStateGuardAllowsMotion(request));
+    request.safety_stop = true;
+    EXPECT_FALSE(robot_teleop::SafetyStateGuardAllowsMotion(request));
+  }
+
+  TEST(CmdVelSafetyTest, SafetyStateGuard_AllowsStartupGraceThenFailsClosed)
+  {
+    robot_teleop::SafetyStateGuardRequest request;
+    request.require_safety_state = true;
+    request.seen = false;
+    request.startup_grace_ms = 2000.0;
+    request.uptime_ms = 1000.0;
+    EXPECT_TRUE(robot_teleop::SafetyStateGuardAllowsMotion(request));
+    request.uptime_ms = 2001.0;
+    EXPECT_FALSE(robot_teleop::SafetyStateGuardAllowsMotion(request));
+  }
+
+  TEST(CmdVelSafetyTest, SafetyStateGuard_FreshClearAllowsMotionAndStopBlocks)
+  {
+    robot_teleop::SafetyStateGuardRequest request;
+    request.require_safety_state = true;
+    request.seen = true;
+    request.timeout_ms = 1000.0;
+    request.age_ms = 150.0;
+    request.safety_stop = false;
+    EXPECT_TRUE(robot_teleop::SafetyStateGuardAllowsMotion(request));
+    request.safety_stop = true;
+    EXPECT_FALSE(robot_teleop::SafetyStateGuardAllowsMotion(request));
+  }
+
+  TEST(CmdVelSafetyTest, SafetyStateGuard_StaleStateBlocksEvenWhenLastStopWasFalse)
+  {
+    robot_teleop::SafetyStateGuardRequest request;
+    request.require_safety_state = true;
+    request.seen = true;
+    request.timeout_ms = 1000.0;
+    request.age_ms = 1001.0;
+    request.safety_stop = false;
+    EXPECT_FALSE(robot_teleop::SafetyStateGuardAllowsMotion(request));
+  }
+
   TEST(CmdVelSafetyTest, DescribeCommandState_ReportsHighestPriorityState)
   {
     EXPECT_EQ(robot_teleop::DescribeCommandState(true, true, true, "nav2"), "emergency_stop");

@@ -40,6 +40,9 @@ def generate_test_description():
                 "input_topic": topics.kCmdVelMuxed,
                 "default_source": "teleop",
                 "watchdog_timeout_ms": 500,
+                # 该隔离测试不启动任务中枢，不提供 /navigation/safety_state；
+                # 安全状态缺失/过期路径由 robot_teleop 的专门测试覆盖。
+                "require_safety_state": False,
             }
         ],
         output="screen",

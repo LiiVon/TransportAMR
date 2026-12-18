@@ -20,6 +20,7 @@ def generate_launch_description():
     chassis_type = LaunchConfiguration("chassis_type")
     geometry_file = LaunchConfiguration("geometry_file")
     calibration_file = LaunchConfiguration("calibration_file")
+    require_safety_state = LaunchConfiguration("require_safety_state")
     use_fake_scan = LaunchConfiguration("use_fake_scan")
     robot_description_file = PathJoinSubstitution(
         [FindPackageShare("robot_description"), "urdf", "robot.urdf.xacro"]
@@ -51,6 +52,7 @@ def generate_launch_description():
             DeclareLaunchArgument("protocol", default_value="text"),
             DeclareLaunchArgument("chassis_type", default_value="diff_drive"),
             DeclareLaunchArgument("use_twist_mux", default_value="true"),
+            DeclareLaunchArgument("require_safety_state", default_value="true"),
             DeclareLaunchArgument("use_fake_scan", default_value="true"),
             DeclareLaunchArgument("geometry_file", default_value=default_geometry_file),
             DeclareLaunchArgument("calibration_file", default_value=default_calibration_file),
@@ -67,6 +69,7 @@ def generate_launch_description():
                     "use_sim_time": use_sim_time,
                     "default_source": "teleop",
                     "watchdog_timeout_ms": "500",
+                    "require_safety_state": require_safety_state,
                 }.items(),
             ),
             Node(

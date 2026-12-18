@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 
 #include "geometry_msgs/msg/twist.hpp"
 
@@ -103,6 +104,42 @@ namespace robot_teleop
   };
 
   /**
+   * @brief 导航安全状态新鲜度/停车判定输入
+   */
+  struct SafetyStateGuardRequest
+  {
+    bool require_safety_state = false;
+    bool seen = false;
+    bool safety_stop = false;
+    double age_ms = 0.0;
+    double uptime_ms = 0.0;
+    double timeout_ms = 1000.0;
+    double startup_grace_ms = 2000.0;
+  };
+
+  /**
+   * @brief 判断导航安全状态是否允许运动。
+   * @details 禁用检查时只服从已收到的 safety_stop；启用检查时，启动宽限期后
+   *          仍未收到安全状态、状态超时或 explicit safety_stop 都返回 false。
+   */
+  inline bool SafetyStateGuardAllowsMotion(const SafetyStateGuardRequest &request)
+  {
+    if (!request.require_safety_state)
+    {
+      return !request.safety_stop;
+    }
+    if (!request.seen)
+    {
+      return request.uptime_ms <= request.startup_grace_ms;
+    }
+    if (request.age_ms > request.timeout_ms)
+    {
+      return false;
+    }
+    return !request.safety_stop;
+  }
+
+  /**
    * @brief 选择指令来源。
    * @param manual_takeover 布尔标志
    * @param active_source 字符串
@@ -112,6 +149,55 @@ namespace robot_teleop
                                          const std::string &active_source)
   {
     return manual_takeover ? "teleop" : active_source;
+  }
+
+  /**
+   * @brief 单一速度输入候选
+   */
+  struct CommandSourceCandidate
+  {
+    std::string name;
+    int priority = 0;
+    bool fresh = false;
+  };
+
+  /**
+   * @brief 按新鲜度和优先级选择速度源；人工接管时锁定 teleop。
+   * @param preferred_source 无新鲜输入或同优先级时的首选源
+   * @param manual_takeover 是否处于人工接管
+   * @param candidates 待选择的速度源
+   * @return 选中的速度源；无新鲜输入时返回 preferred_source 供上层报告过期/不可用
+   */
+  inline std::string SelectActiveCommandSource(
+      const std::string &preferred_source, const bool manual_takeover,
+      const std::vector<CommandSourceCandidate> &candidates)
+  {
+    if (manual_takeover)
+    {
+      return "teleop";
+    }
+    const CommandSourceCandidate *best = nullptr;
+    for (const auto &candidate : candidates)
+    {
+      if (!candidate.fresh)
+      {
+        continue;
+      }
+      if (best == nullptr || candidate.priority > best->priority)
+      {
+        best = &candidate;
+        continue;
+      }
+      if (candidate.priority == best->priority)
+      {
+        if (candidate.name == preferred_source ||
+            (best->name != preferred_source && candidate.name < best->name))
+        {
+          best = &candidate;
+        }
+      }
+    }
+    return best != nullptr ? best->name : preferred_source;
   }
 
   /**

@@ -42,9 +42,12 @@ install(DIRECTORY config launch
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  find_package(launch_testing_ament_cmake REQUIRED)
   ament_add_gtest(cmd_vel_safety_test test/cmd_vel_safety_test.cpp)
   target_include_directories(cmd_vel_safety_test PRIVATE include)
   ament_target_dependencies(cmd_vel_safety_test robot_interfaces_core robot_interfaces_navigation geometry_msgs)
+  add_launch_test(test/test_cmd_vel_fallback.launch.py TIMEOUT 30)
+  add_launch_test(test/test_safety_gate_staleness.launch.py TIMEOUT 30)
 endif()
 
 ament_export_include_directories(include)

@@ -107,8 +107,12 @@ colcon build --base-paths src --symlink-install --packages-select robot_hardware
 ```bash
 source install/setup.bash
 
-# 1) mock 底盘 + 传感器 + 安全链 + 诊断（最小闭环）
+# 1) 台架自测：mock 底盘 + 传感器 + 安全链 + 诊断（未启动任务中枢，显式关闭安全状态要求）
+ros2 launch robot_bringup bringup.launch.py backend:=mock require_safety_state:=false
+
+# 1b) 完整 mock 闭环：另开终端启动任务中枢，提供 /navigation/safety_state
 ros2 launch robot_bringup bringup.launch.py backend:=mock
+ros2 launch robot_tasks mission_runner.launch.py autostart:=false preflight_enabled:=false
 
 # 2) 仅模型与 TF
 ros2 launch robot_bringup display.launch.py
@@ -128,6 +132,8 @@ ros2 topic echo /chassis/state --once          # backend: mock, connected: true
 ros2 topic pub -r 20 /cmd_vel/teleop geometry_msgs/msg/Twist "{linear: {x: 0.2}}"
 ros2 topic echo /odom --once                    # 位置持续推进
 ```
+
+> `bringup.launch.py` 默认 `require_safety_state:=true`：如果没有启动任务中枢、`/navigation/safety_state` 在启动宽限期后仍缺失或超时，安全链路会 fail-closed 输出零速。台架自测请显式传 `require_safety_state:=false`。
 
 ### 无显示器 / 无 GPU 环境
 

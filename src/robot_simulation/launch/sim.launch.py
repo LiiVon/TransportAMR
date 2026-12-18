@@ -122,6 +122,7 @@ def generate_launch_description():
     geometry_file = LaunchConfiguration("geometry_file")
     simulation_physics_file = LaunchConfiguration("simulation_physics_file")
     generated_world = LaunchConfiguration("generated_world")
+    require_safety_state = LaunchConfiguration("require_safety_state")
     
     # 定义资源路径
     world_template = PathJoinSubstitution(
@@ -157,6 +158,7 @@ def generate_launch_description():
             DeclareLaunchArgument("labels_enabled", default_value="true"),
             DeclareLaunchArgument("label_scale", default_value="0.55"),
             DeclareLaunchArgument("robot2_pose_bridge_enabled", default_value="true"),
+            DeclareLaunchArgument("require_safety_state", default_value="false"),
             DeclareLaunchArgument(
                 "enable_robot2_fleet_demo_driver", default_value="true"
             ),
@@ -269,7 +271,12 @@ def generate_launch_description():
             Node(
                 package="robot_teleop",
                 executable="cmd_vel_mux_node",
-                parameters=[{"default_source": "teleop"}],
+                parameters=[
+                    {
+                        "default_source": "teleop",
+                        "require_safety_state": require_safety_state,
+                    }
+                ],
                 output="screen",
             ),
             Node(

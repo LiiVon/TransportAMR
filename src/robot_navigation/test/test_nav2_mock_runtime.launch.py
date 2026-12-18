@@ -102,7 +102,13 @@ def generate_test_description():
     cmd_vel_mux = launch_ros.actions.Node(
         package="robot_teleop",
         executable="cmd_vel_mux_node",
-        parameters=[{"default_source": "nav2", "watchdog_timeout_ms": 500}],
+        parameters=[
+            {
+                "default_source": "nav2",
+                "watchdog_timeout_ms": 500,
+                "require_safety_state": False,
+            }
+        ],
         output="screen",
     )
     chassis = launch_ros.actions.Node(

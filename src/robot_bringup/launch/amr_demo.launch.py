@@ -65,6 +65,7 @@ def generate_launch_description():
                     "label_scale": label_scale,
                     "geometry_file": geometry_file,
                     "simulation_physics_file": simulation_physics_file,
+                    "require_safety_state": "true",
                 }.items(),
             ),
             IncludeLaunchDescription(
