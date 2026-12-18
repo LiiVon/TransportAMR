@@ -191,6 +191,10 @@
         <span class="muted">REST Base</span><br>
         <input id="baseUrl" value="http://127.0.0.1:18080" size="28" aria-label="REST Base URL">
       </label>
+      <label>
+        <span class="muted">API Token (optional)</span><br>
+        <input id="apiToken" type="password" size="18" autocomplete="off" aria-label="API Token">
+      </label>
       <button id="refreshBtn">刷新 Snapshot</button>
       <button id="loadSampleBtn" class="secondary">载入示例业务单</button>
       <button id="pauseBtn" class="danger">Pause</button>
@@ -271,6 +275,7 @@
   <script>
     const statusLine = document.getElementById('statusLine');
     const baseUrlInput = document.getElementById('baseUrl');
+    const apiTokenInput = document.getElementById('apiToken');
     const eventsPane = document.getElementById('eventsPane');
     const missionTable = document.getElementById('missionTable');
     const fleetTable = document.getElementById('fleetTable');
@@ -278,6 +283,11 @@
 
     function setStatus(message) {
       statusLine.textContent = message;
+    }
+
+    function authHeaders(extra = {}) {
+      const token = apiTokenInput.value.trim();
+      return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
     }
 
     function renderKeyValueTable(container, rows) {
@@ -307,7 +317,9 @@
     async function loadSnapshot() {
       const baseUrl = baseUrlInput.value.replace(/\/$/, '');
       setStatus('正在加载 operator snapshot...');
-      const response = await fetch(`${baseUrl}/api/operator/snapshot`);
+      const response = await fetch(`${baseUrl}/api/operator/snapshot`, {
+        headers: authHeaders(),
+      });
       if (!response.ok) {
         throw new Error(`snapshot request failed: ${response.status}`);
       }
@@ -352,7 +364,7 @@
       const baseUrl = baseUrlInput.value.replace(/\/$/, '');
       const response = await fetch(`${baseUrl}${path}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
       });
       if (!response.ok) {

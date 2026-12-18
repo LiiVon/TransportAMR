@@ -161,7 +161,7 @@ python3 tools/check_conventions.py --strict    # 命名/行数/action 字面量�
 python3 -m compileall -q src tools
 ```
 
-当前静态统计：**53 个测试文件、454 个测试宏**（历史基线，实际以脚本和工作区为准）。实际通过/失败/跳过数量以目标 ROS 2 环境执行 `colcon test-result --all` 的结果为准，不使用历史文档中的固定测试数。
+当前静态统计运行 `python3 tools/repo_stats.py`（本文件不写死容易过期的数量）；实际通过/失败/跳过数量以目标 ROS 2 环境执行 `colcon test-result --all` 的结果为准。
 CI 工作流位于 `.github/workflows/ci.yml`，静态检查通过 `requirements-dev.txt` 安装 PyYAML；命名规范检查也已作为 `conventions` 用例接入 `colcon test`。
 
 业务链路端到端冒烟（mock 底盘 + 任务中枢）：
@@ -195,11 +195,16 @@ tools/smoke_operator_api.sh     # 14 个 REST 端点冒烟，末尾输出 OPERAT
 ros2 launch robot_bringup bringup.launch.py backend:=mock
 # 终端 2：任务中枢（提供 business/mission 服务）
 ros2 launch robot_tasks mission_runner.launch.py autostart:=false preflight_enabled:=false
-# 终端 3：HTTP 网关
+# 终端 3：HTTP 网关（默认只监听 loopback，不返回通配 CORS）
 python3 tools/operator_api.py --port 18080
 # 浏览器打开
 xdg-open http://127.0.0.1:18080/
 ```
+
+> 安全边界：`--host` 为非 loopback 地址时必须同时提供 `--auth-token`（或环境变量
+> `OPERATOR_API_TOKEN`）；配置令牌后所有 POST 变更端点都要求 `Authorization: Bearer <token>`。
+> 需要跨源访问时用 `--allow-origin https://your-origin` 显式加入白名单；默认请求体上限 1 MiB、
+> 并发请求上限 8，非法 JSON/Content-Length 返回 400，过大请求返回 413。
 
 | 方法 | 路径 | 对应 ROS 2 接口 |
 |---|---|---|

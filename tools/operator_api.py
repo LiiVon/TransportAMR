@@ -4,7 +4,8 @@
 设计原则：
   * 只依赖 Python 标准库与 rclpy，不引入 Web 框架；
   * **不实现业务逻辑**，每个端点都是对现有 ROS 服务的一对一映射；
-  * 服务不可达时返回 503 + JSON 说明，前端可直接展示。
+  * 服务不可达时返回 503 + JSON 说明，前端可直接展示；
+ * 默认仅监听 loopback；非 loopback 必须配置令牌；变更端点在配置令牌后强制认证。
 
 端点：
   GET  /                          -> 返回 front_end.html（同目录）
@@ -24,16 +25,19 @@
   POST /api/remote_tasks/state    -> /fleet/update_remote_task
 
 用法：
-  python3 tools/operator_api.py [--host 127.0.0.1] [--port 18080]
+  python3 tools/operator_api.py [--host 127.0.0.1] [--port 18080] [--auth-token TOKEN]
 """
 
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
+import os
 import pathlib
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -75,6 +79,7 @@ class RosBridge:
         self._thread = threading.Thread(target=self.executor.spin, daemon=True)
         self._thread.start()
         self._clients: dict[str, object] = {}
+        self._clients_lock = threading.Lock()
 
     def close(self) -> None:
         self.executor.shutdown()
@@ -90,11 +95,12 @@ class RosBridge:
             return False
 
     def _client(self, name: str, srv_type):
-        client = self._clients.get(name)
-        if client is None:
-            client = self.node.create_client(srv_type, name)
-            self._clients[name] = client
-        return client
+        with self._clients_lock:
+            client = self._clients.get(name)
+            if client is None:
+                client = self.node.create_client(srv_type, name)
+                self._clients[name] = client
+            return client
 
     def call(self, name: str, srv_type, request):
         client = self._client(name, srv_type)
@@ -451,18 +457,77 @@ class ServiceUnavailable(RuntimeError):
     """ROS 服务不可达或超时。"""
 
 
+class BadRequest(ValueError):
+    """HTTP 请求格式不合法。"""
+
+
+class RequestTooLarge(ValueError):
+    """HTTP 请求体超过上限。"""
+
+
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """限制并发请求数量的 ThreadingHTTPServer。"""
+
+    def __init__(self, server_address, handler_class, max_workers: int = 8):
+        self._semaphore = threading.BoundedSemaphore(max_workers)
+        super().__init__(server_address, handler_class)
+
+    def process_request(self, request, client_address) -> None:
+        if not self._semaphore.acquire(blocking=False):
+            try:
+                request.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._semaphore.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._semaphore.release()
+
+
 class Handler(BaseHTTPRequestHandler):
     bridge: RosBridge  # 由 main() 注入
+    allowed_origins: set[str] = set()
+    auth_token: str = ""
+    max_body_bytes: int = 1024 * 1024
     server_version = "OperatorApi/1.0"
+    timeout = 10
 
     # ---------- 基础工具 ----------
+    def _origin_allowed(self) -> bool:
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        parsed = urlparse(origin)
+        host = self.headers.get("Host", "")
+        if parsed.netloc and parsed.netloc.lower() == host.lower():
+            return True
+        return origin in self.allowed_origins
+
     def _send(self, status: int, payload: bytes, content_type: str) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        origin = self.headers.get("Origin")
+        if origin and self._origin_allowed():
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header(
+                "Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Token"
+            )
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(payload)
@@ -471,23 +536,60 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self._send(status, body, "application/json; charset=utf-8")
 
+    def _authorized(self) -> bool:
+        if not self.auth_token:
+            return True
+        authorization = self.headers.get("Authorization", "")
+        if authorization.startswith("Bearer "):
+            if hmac.compare_digest(authorization[7:], self.auth_token):
+                return True
+        token = self.headers.get("X-API-Token", "")
+        return bool(token) and hmac.compare_digest(token, self.auth_token)
+
+    def _require_origin(self) -> bool:
+        if self._origin_allowed():
+            return True
+        self._json(403, {"success": False, "message": "origin is not allowed"})
+        return False
+
     def _body(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0:
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
             return {}
         try:
-            return json.loads(self.rfile.read(length).decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            length = int(raw_length)
+        except ValueError as exc:
+            raise BadRequest("invalid Content-Length") from exc
+        if length < 0:
+            raise BadRequest("invalid Content-Length")
+        if length > self.max_body_bytes:
+            self.close_connection = True
+            raise RequestTooLarge("request body exceeds configured limit")
+        if length == 0:
             return {}
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise BadRequest("incomplete request body")
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise BadRequest("invalid JSON body") from exc
+        if not isinstance(data, dict):
+            raise BadRequest("JSON body must be an object")
+        return data
 
     def log_message(self, fmt: str, *args) -> None:  # 降低日志噪声
         print(f"[operator_api] {self.address_string()} {fmt % args}")
 
     # ---------- 路由 ----------
     def do_OPTIONS(self) -> None:  # noqa: N802
+        if not self._require_origin():
+            return
         self._send(204, b"", "text/plain")
 
     def do_GET(self) -> None:  # noqa: N802
+        if not self._require_origin():
+            return
         path = urlparse(self.path).path
         if path in ("/", "/index.html", "/front_end.html"):
             if not HTML_PATH.exists():
@@ -575,8 +677,20 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"success": False, "message": f"unknown path: {path}"})
 
     def do_POST(self) -> None:  # noqa: N802
+        if not self._require_origin():
+            return
+        if not self._authorized():
+            self._json(401, {"success": False, "message": "authentication required"})
+            return
         path = urlparse(self.path).path
-        body = self._body()
+        try:
+            body = self._body()
+        except RequestTooLarge as exc:
+            self._json(413, {"success": False, "message": str(exc)})
+            return
+        except BadRequest as exc:
+            self._json(400, {"success": False, "message": str(exc)})
+            return
         if path == "/api/business_orders":
             order_id = str(body.get("business_order_id") or body.get("order_id") or "")
             business_type = str(body.get("business_type") or "")
@@ -703,24 +817,42 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, func())
         except ServiceUnavailable as exc:
             self._json(503, {"success": False, "message": str(exc)})
-        except Exception as exc:  # noqa: BLE001 - 网关不因单次调用崩溃
-            self._json(500, {"success": False, "message": f"{type(exc).__name__}: {exc}"})
+        except Exception:  # noqa: BLE001 - 网关不因单次调用崩溃
+            traceback.print_exc()
+            self._json(500, {"success": False, "message": "internal gateway error"})
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Operator console REST gateway")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=18080)
+    parser.add_argument("--host", default=os.environ.get("OPERATOR_API_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("OPERATOR_API_PORT", "18080")))
+    parser.add_argument("--auth-token", default=os.environ.get("OPERATOR_API_TOKEN", ""))
+    parser.add_argument("--allow-origin", action="append", default=[])
+    parser.add_argument("--max-body-bytes", type=int, default=1024 * 1024)
+    parser.add_argument("--max-workers", type=int, default=8)
     args = parser.parse_args()
+
+    allowed_origins = {origin.strip() for origin in args.allow_origin if origin.strip()}
+    env_origins = os.environ.get("OPERATOR_API_ALLOWED_ORIGINS", "")
+    allowed_origins.update(origin.strip() for origin in env_origins.split(",") if origin.strip())
+    loopback_hosts = {"127.0.0.1", "localhost", "::1"}
+    if args.host not in loopback_hosts and not args.auth_token:
+        parser.error("--auth-token or OPERATOR_API_TOKEN is required for non-loopback binding")
+    if args.max_body_bytes <= 0:
+        parser.error("--max-body-bytes must be positive")
+    if args.max_workers <= 0:
+        parser.error("--max-workers must be positive")
 
     bridge = RosBridge()
     Handler.bridge = bridge
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    Handler.allowed_origins = allowed_origins
+    Handler.auth_token = args.auth_token
+    Handler.max_body_bytes = args.max_body_bytes
+    server = BoundedThreadingHTTPServer((args.host, args.port), Handler, args.max_workers)
     print(
         f"[operator_api] serving http://{args.host}:{args.port}/ "
-        f"(REST: /api/operator/snapshot, /api/missions/*, /api/fleet/robots, "
-        f"/api/facilities/resources, /api/business_orders, /api/station_order_batches, "
-        f"/api/workflows/*, /api/remote_tasks/state)"
+        f"(auth={'on' if args.auth_token else 'loopback-only'}, "
+        f"max_workers={args.max_workers}, max_body_bytes={args.max_body_bytes})"
     )
     try:
         server.serve_forever()
