@@ -63,23 +63,26 @@ jobs:
       - name: Install ROS dependencies
         shell: bash
         run: |
-          set -euo pipefail
+          set -eo pipefail
           source /opt/ros/jazzy/setup.bash
+          set -u
           rosdep update
           rosdep install --from-paths src --ignore-src -r -y
 
       - name: Build workspace
         shell: bash
         run: |
-          set -euo pipefail
+          set -eo pipefail
           source /opt/ros/jazzy/setup.bash
+          set -u
           colcon build --base-paths src --symlink-install --event-handlers console_direct+
 
       - name: Run tests
         shell: bash
         run: |
-          set -euo pipefail
+          set -eo pipefail
           source /opt/ros/jazzy/setup.bash
           source install/setup.bash
+          set -u
           colcon test --base-paths src --event-handlers console_direct+ --return-code-on-test-failure
           colcon test-result --all --verbose
