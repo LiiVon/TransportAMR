@@ -81,6 +81,16 @@
         declare_parameter<int>("estimate_nav2_server_timeout_ms", 50);
     estimate_nav2_result_timeout_ms_ =
         declare_parameter<int>("estimate_nav2_result_timeout_ms", 1500);
+    estimate_nav2_total_timeout_ms_ =
+        declare_parameter<int>("estimate_nav2_total_timeout_ms", 500);
+    if (estimate_nav2_result_timeout_ms_ <= 0)
+    {
+      estimate_nav2_result_timeout_ms_ = 1500;
+    }
+    if (estimate_nav2_total_timeout_ms_ <= 0)
+    {
+      estimate_nav2_total_timeout_ms_ = 500;
+    }
     failure_recovery_enabled_ = declare_parameter<bool>("failure_recovery_enabled", true);
     failure_recovery_policy_ =
         declare_parameter<std::string>("failure_recovery_policy", "retry_then_dock");
@@ -820,6 +830,16 @@
                                {
                                  Tick();
                                });
+  }
+
+  ~MissionRunnerNode() override
+  {
+    shutting_down_ = true;
+    std::lock_guard<std::mutex> lock(nav2_path_worker_mutex_);
+    if (nav2_path_worker_.joinable())
+    {
+      nav2_path_worker_.join();
+    }
   }
 
 private:

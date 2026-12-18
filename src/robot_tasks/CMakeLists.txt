@@ -199,6 +199,7 @@ if(BUILD_TESTING)
   ament_add_gtest(station_sequence_workflow_test test/station_sequence_workflow_test.cpp)
   target_link_libraries(station_sequence_workflow_test robot_tasks_mission_profile)
   add_launch_test(test/test_navigate_sequence_lifecycle.launch.py TIMEOUT 60)
+  add_launch_test(test/test_mission_control_failure.launch.py TIMEOUT 60)
 endif()
 
 ament_export_include_directories(include)

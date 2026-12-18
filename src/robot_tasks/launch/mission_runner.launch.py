@@ -46,6 +46,7 @@ def generate_launch_description():
     estimate_nav2_planner_id = LaunchConfiguration("estimate_nav2_planner_id")
     estimate_nav2_server_timeout_ms = LaunchConfiguration("estimate_nav2_server_timeout_ms")
     estimate_nav2_result_timeout_ms = LaunchConfiguration("estimate_nav2_result_timeout_ms")
+    estimate_nav2_total_timeout_ms = LaunchConfiguration("estimate_nav2_total_timeout_ms")
     failure_recovery_enabled = LaunchConfiguration("failure_recovery_enabled")
     failure_recovery_policy = LaunchConfiguration("failure_recovery_policy")
     failure_retry_limit = LaunchConfiguration("failure_retry_limit")
@@ -128,6 +129,7 @@ def generate_launch_description():
             DeclareLaunchArgument("estimate_nav2_planner_id", default_value=""),
             DeclareLaunchArgument("estimate_nav2_server_timeout_ms", default_value="50"),
             DeclareLaunchArgument("estimate_nav2_result_timeout_ms", default_value="1500"),
+            DeclareLaunchArgument("estimate_nav2_total_timeout_ms", default_value="500"),
             DeclareLaunchArgument("failure_recovery_enabled", default_value="true"),
             DeclareLaunchArgument("failure_recovery_policy", default_value="retry_then_dock"),
             DeclareLaunchArgument("failure_retry_limit", default_value="1"),
@@ -182,6 +184,7 @@ def generate_launch_description():
                         "estimate_nav2_planner_id": estimate_nav2_planner_id,
                         "estimate_nav2_server_timeout_ms": estimate_nav2_server_timeout_ms,
                         "estimate_nav2_result_timeout_ms": estimate_nav2_result_timeout_ms,
+                        "estimate_nav2_total_timeout_ms": estimate_nav2_total_timeout_ms,
                         "failure_recovery_enabled": failure_recovery_enabled,
                         "failure_recovery_policy": failure_recovery_policy,
                         "failure_retry_limit": failure_retry_limit,

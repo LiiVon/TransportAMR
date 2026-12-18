@@ -83,11 +83,28 @@
     mission_active_ = true;
     autostart_sent_ = true;
     SetState("STARTING", "sending mission profile to navigate sequence", true);
-    action_client_->async_send_goal(goal, options);
+    try
+    {
+      action_client_->async_send_goal(goal, options);
+    }
+    catch (const std::exception &error)
+    {
+      mission_active_ = false;
+      current_goal_handle_.reset();
+      SetState("ERROR", std::string("failed to send navigate sequence goal: ") + error.what(),
+               true);
+      if (response != nullptr)
+      {
+        response->success = false;
+        response->message = "failed to submit navigate sequence goal";
+      }
+      return;
+    }
     if (response != nullptr)
     {
       response->success = true;
-      response->message = accepted_message;
+      // action 接受结果由 goal_response_callback 异步更新到 /mission/state 与事件日志。
+      response->message = accepted_message + "; goal submitted, awaiting navigate sequence acceptance";
     }
   }
 
@@ -179,9 +196,14 @@
       response->message = "no active mission profile to pause";
       return;
     }
+    if (!SendControlRequest<std_srvs::srv::Trigger>(pause_client_, pause_service_name_))
+    {
+      response->success = false;
+      response->message = "navigate sequence pause service is unavailable";
+      return;
+    }
     paused_ = true;
     SetState("PAUSED", "mission profile pause requested", true);
-    SendControlRequest<std_srvs::srv::Trigger>(pause_client_, pause_service_name_);
     response->success = true;
     response->message = "mission profile pause requested";
   }
@@ -194,9 +216,14 @@
       response->message = "no paused mission profile to resume";
       return;
     }
+    if (!SendControlRequest<std_srvs::srv::Trigger>(resume_client_, resume_service_name_))
+    {
+      response->success = false;
+      response->message = "navigate sequence resume service is unavailable";
+      return;
+    }
     paused_ = false;
     SetState("RUNNING", "mission profile resume requested", true);
-    SendControlRequest<std_srvs::srv::Trigger>(resume_client_, resume_service_name_);
     response->success = true;
     response->message = "mission profile resume requested";
   }
@@ -209,7 +236,12 @@
       response->message = "no active mission profile to cancel";
       return;
     }
-    RequestActiveMissionCancel("mission profile cancellation requested");
+    if (!RequestActiveMissionCancel("mission profile cancellation requested"))
+    {
+      response->success = false;
+      response->message = "no active navigation goal or cancel service available";
+      return;
+    }
     response->success = true;
     response->message = "mission profile cancellation requested";
   }
@@ -387,7 +419,7 @@
     SetState(recovery.state, recovery.state_message, recovery.recoverable);
   }
 
-  void RequestActiveMissionCancel(const std::string &message)
+  bool RequestActiveMissionCancel(const std::string &message)
   {
     auto *transport = FindActiveStationTransport();
     if (transport != nullptr && !mission_active_)
@@ -397,7 +429,7 @@
       if (!transition.accepted)
       {
         SetState("ERROR", transition.message, false);
-        return;
+        return false;
       }
       transport->state = transition.next_state;
       if (transition.release_resources)
@@ -409,29 +441,36 @@
       {
         SetState("NEEDS_OPERATOR", transition.message, false);
       }
-      return;
+      return true;
     }
 
     cancellation_requested_ = true;
     paused_ = false;
     SetState("CANCELING", message, true);
+    bool requested = false;
     if (current_goal_handle_)
     {
       action_client_->async_cancel_goal(current_goal_handle_);
+      requested = true;
     }
-    SendControlRequest<std_srvs::srv::Trigger>(cancel_client_, cancel_service_name_);
+    if (SendControlRequest<std_srvs::srv::Trigger>(cancel_client_, cancel_service_name_))
+    {
+      requested = true;
+    }
+    return requested;
   }
 
   template <typename ServiceT>
-  void SendControlRequest(const typename rclcpp::Client<ServiceT>::SharedPtr &client,
+  bool SendControlRequest(const typename rclcpp::Client<ServiceT>::SharedPtr &client,
                           const std::string &service_name)
   {
     if (!client->service_is_ready())
     {
       RCLCPP_WARN(get_logger(), "control service %s is not ready", service_name.c_str());
-      return;
+      return false;
     }
     client->async_send_request(std::make_shared<typename ServiceT::Request>());
+    return true;
   }
 
   void Tick()
@@ -592,6 +631,7 @@
   int server_timeout_ms_ = 5000;
   int estimate_nav2_server_timeout_ms_ = 50;
   int estimate_nav2_result_timeout_ms_ = 1500;
+  int estimate_nav2_total_timeout_ms_ = 500;
   int failure_retry_limit_ = 1;
   int failure_recovery_priority_ = 90;
   int opportunity_charge_priority_ = 75;
@@ -667,6 +707,12 @@
   rclcpp::Node::SharedPtr nav2_path_node_;
   rclcpp_action::Client<ComputePathToPose>::SharedPtr nav2_path_client_;
   mutable std::mutex nav2_path_mutex_;
+  std::mutex nav2_path_cache_mutex_;
+  std::unordered_map<std::string, double> nav2_path_distance_cache_;
+  std::mutex nav2_path_worker_mutex_;
+  std::thread nav2_path_worker_;
+  std::atomic<bool> nav2_path_worker_running_{false};
+  std::atomic<bool> shutting_down_{false};
   rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr pause_client_;
   rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr resume_client_;
   rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr cancel_client_;

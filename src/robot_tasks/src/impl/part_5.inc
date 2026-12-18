@@ -744,7 +744,7 @@
     SetState(robot_tasks::StationTransportPhaseName(it->second.state.phase), transition.message,
              true);
 
-    if (!action_client_->wait_for_action_server(std::chrono::milliseconds(server_timeout_ms_)))
+    if (!action_client_->action_server_is_ready())
     {
       HandleStationTransportNavigationResult(context, false, false,
                                              "navigate sequence action server unavailable");
@@ -793,7 +793,7 @@
       active_recovery_mission_id_ = profile_->mission_id;
       current_failure_retry_count_ = 0;
     }
-    if (!action_client_->wait_for_action_server(std::chrono::milliseconds(server_timeout_ms_)))
+    if (!action_client_->action_server_is_ready())
     {
       SetState("ERROR", "navigate sequence action server unavailable", true);
       if (response != nullptr)

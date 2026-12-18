@@ -4,6 +4,7 @@
  * @details 所属包：`robot_tasks`；所在层次：节点入口层。
  */
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <algorithm>
@@ -11,10 +12,13 @@
 #include <cstddef>
 #include <filesystem>
 #include <cstdint>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <unordered_map>
 #include <utility>

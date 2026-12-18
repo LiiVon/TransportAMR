@@ -540,7 +540,7 @@
   template <typename ResponseT>
   void FillEstimateResponse(const robot_tasks::MissionProfile &profile,
                             const double requested_speed_mps,
-                            const double requested_battery_voltage, ResponseT *response) const
+                            const double requested_battery_voltage, ResponseT *response)
   {
     const robot_navigation::ZoneCatalog zone_catalog(preflight_zones_file_);
     const auto path_distance_m = PreferredPathDistanceOverride(profile, std::nullopt);
@@ -558,7 +558,7 @@
                               const robot_tasks::StationCatalog &catalog,
                               const std::string &pickup_station, const std::string &dropoff_station,
                               const double requested_speed_mps,
-                              const double requested_battery_voltage, ResponseT *response) const
+                              const double requested_battery_voltage, ResponseT *response)
   {
     const robot_navigation::ZoneCatalog zone_catalog(preflight_zones_file_);
     const auto path_distance_m = TryComputeNav2PathDistance(profile);
@@ -576,7 +576,7 @@
                                            const std::vector<std::string> &station_ids,
                                            const double requested_speed_mps,
                                            const double requested_battery_voltage,
-                                           ResponseT *response) const
+                                           ResponseT *response)
   {
     const robot_navigation::ZoneCatalog zone_catalog(preflight_zones_file_);
     auto config = MakePreflightConfig(requested_speed_mps, requested_battery_voltage);
@@ -623,7 +623,7 @@
 
   std::optional<double>
   PreferredPathDistanceOverride(const robot_tasks::MissionProfile &profile,
-                                const std::optional<double> fallback_distance_m) const
+                                const std::optional<double> fallback_distance_m)
   {
     const auto nav2_distance_m = TryComputeNav2PathDistance(profile);
     if (nav2_distance_m.has_value())
@@ -633,7 +633,23 @@
     return fallback_distance_m;
   }
 
-  std::optional<double> TryComputeNav2PathDistance(const robot_tasks::MissionProfile &profile) const
+  std::string Nav2PathCacheKey(const robot_tasks::MissionProfile &profile) const
+  {
+    std::ostringstream key;
+    key << profile.frame_id << ";" << estimate_nav2_planner_id_;
+    for (const auto &waypoint : profile.waypoints)
+    {
+      key << ";" << waypoint.x << "," << waypoint.y;
+    }
+    return key.str();
+  }
+
+  /**
+   * @brief 非阻塞路径距离估算：命中缓存立即返回，否则启动后台估算线程并先返回空值。
+   * @details 后台线程使用独立的内部节点和 executor，不占用主节点回调线程；下一次估算
+   *          或后续请求会读取缓存。这样路径规划服务变慢时不会阻塞暂停/取消/状态发布。
+   */
+  std::optional<double> TryComputeNav2PathDistance(const robot_tasks::MissionProfile &profile)
   {
     if (!estimate_use_nav2_path_ || profile.waypoints.size() < 2 || !nav2_path_node_ ||
         !nav2_path_client_)
@@ -641,6 +657,66 @@
       return std::nullopt;
     }
 
+    const auto cache_key = Nav2PathCacheKey(profile);
+    {
+      std::lock_guard<std::mutex> lock(nav2_path_cache_mutex_);
+      const auto cached = nav2_path_distance_cache_.find(cache_key);
+      if (cached != nav2_path_distance_cache_.end())
+      {
+        return cached->second;
+      }
+    }
+
+    std::lock_guard<std::mutex> lock(nav2_path_worker_mutex_);
+    if (nav2_path_worker_running_.load())
+    {
+      return std::nullopt;
+    }
+    if (nav2_path_worker_.joinable())
+    {
+      nav2_path_worker_.join();
+    }
+    nav2_path_worker_running_ = true;
+    const auto profile_copy = profile;
+    try
+    {
+      nav2_path_worker_ = std::thread([this, cache_key, profile_copy]()
+                                      {
+                                        try
+                                        {
+                                          const auto distance =
+                                              ComputeNav2PathDistanceBlocking(profile_copy);
+                                          if (distance.has_value())
+                                          {
+                                            std::lock_guard<std::mutex> cache_lock(
+                                                nav2_path_cache_mutex_);
+                                            nav2_path_distance_cache_[cache_key] = *distance;
+                                          }
+                                        }
+                                        catch (const std::exception &error)
+                                        {
+                                          RCLCPP_WARN(get_logger(),
+                                                      "Nav2 path estimator failed: %s",
+                                                      error.what());
+                                        }
+                                        nav2_path_worker_running_ = false;
+                                      });
+    }
+    catch (const std::exception &error)
+    {
+      nav2_path_worker_running_ = false;
+      RCLCPP_WARN(get_logger(), "failed to start Nav2 path estimator: %s", error.what());
+    }
+    return std::nullopt;
+  }
+
+  std::optional<double>
+  ComputeNav2PathDistanceBlocking(const robot_tasks::MissionProfile &profile) const
+  {
+    if (shutting_down_.load())
+    {
+      return std::nullopt;
+    }
     std::lock_guard<std::mutex> lock(nav2_path_mutex_);
     const auto server_timeout =
         std::chrono::milliseconds(std::max(0, estimate_nav2_server_timeout_ms_));
@@ -653,9 +729,25 @@
     executor.add_node(nav2_path_node_);
     const auto result_timeout =
         std::chrono::milliseconds(std::max(1, estimate_nav2_result_timeout_ms_));
+    const auto total_timeout =
+        std::chrono::milliseconds(std::max(1, estimate_nav2_total_timeout_ms_));
+    const auto total_deadline = std::chrono::steady_clock::now() + total_timeout;
     double total_distance_m = 0.0;
     for (std::size_t index = 1; index < profile.waypoints.size(); ++index)
     {
+      if (shutting_down_.load())
+      {
+        executor.remove_node(nav2_path_node_);
+        return std::nullopt;
+      }
+      const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+          total_deadline - std::chrono::steady_clock::now());
+      if (remaining.count() <= 0)
+      {
+        executor.remove_node(nav2_path_node_);
+        return std::nullopt;
+      }
+      const auto step_timeout = std::min(result_timeout, remaining);
       const auto stamp = nav2_path_node_->now();
       ComputePathToPose::Goal goal;
       goal.start = PoseStampedFromWaypoint(profile.waypoints[index - 1], profile.frame_id, stamp);
@@ -664,7 +756,7 @@
       goal.use_start = true;
 
       auto goal_future = nav2_path_client_->async_send_goal(goal);
-      if (executor.spin_until_future_complete(goal_future, result_timeout) !=
+      if (executor.spin_until_future_complete(goal_future, step_timeout) !=
           rclcpp::FutureReturnCode::SUCCESS)
       {
         executor.remove_node(nav2_path_node_);
@@ -678,7 +770,7 @@
       }
 
       auto result_future = nav2_path_client_->async_get_result(goal_handle);
-      if (executor.spin_until_future_complete(result_future, result_timeout) !=
+      if (executor.spin_until_future_complete(result_future, step_timeout) !=
           rclcpp::FutureReturnCode::SUCCESS)
       {
         nav2_path_client_->async_cancel_goal(goal_handle);
