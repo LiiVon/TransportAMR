@@ -114,10 +114,10 @@
         declare_parameter<bool>("safety_obstacle_pause_on_blockage", true);
 
     action_client_ = rclcpp_action::create_client<NavigateSequence>(this, action_name_);
-    nav2_path_node_ = std::make_shared<rclcpp::Node>(
-        "mission_runner_nav2_path_estimator", rclcpp::NodeOptions().use_global_arguments(false));
-    nav2_path_client_ = rclcpp_action::create_client<ComputePathToPose>(
-        nav2_path_node_, estimate_nav2_compute_path_action_);
+    nav2_path_estimator_ = std::make_unique<robot_tasks::Nav2PathEstimator>(
+        estimate_nav2_compute_path_action_, estimate_nav2_planner_id_,
+        estimate_nav2_server_timeout_ms_, estimate_nav2_result_timeout_ms_,
+        estimate_nav2_total_timeout_ms_);
     pause_client_ = create_client<std_srvs::srv::Trigger>(pause_service_name_);
     resume_client_ = create_client<std_srvs::srv::Trigger>(resume_service_name_);
     cancel_client_ = create_client<std_srvs::srv::Trigger>(cancel_service_name_);
@@ -830,16 +830,6 @@
                                {
                                  Tick();
                                });
-  }
-
-  ~MissionRunnerNode() override
-  {
-    shutting_down_ = true;
-    std::lock_guard<std::mutex> lock(nav2_path_worker_mutex_);
-    if (nav2_path_worker_.joinable())
-    {
-      nav2_path_worker_.join();
-    }
   }
 
 private:

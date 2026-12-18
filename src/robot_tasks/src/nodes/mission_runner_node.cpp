@@ -4,7 +4,6 @@
  * @details 所属包：`robot_tasks`；所在层次：节点入口层。
  */
 
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <algorithm>
@@ -16,9 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <sstream>
 #include <string>
-#include <thread>
 #include <unordered_set>
 #include <unordered_map>
 #include <utility>
@@ -142,6 +139,7 @@
 #include "robot_tasks/report/operator_snapshot.hpp"
 #include "robot_tasks/workflow/payload_workflow.hpp"
 #include "robot_tasks/behavior/queued_mission_start_behavior_tree.hpp"
+#include "robot_tasks/estimator/nav2_path_estimator.hpp"
 
 #include "robot_utils/config/action_names.hpp"
 #include "robot_utils/config/service_names.hpp"

@@ -704,15 +704,7 @@
   robot_tasks::RouteLockReservationMap route_locks_by_mission_;
   GoalHandleNavigateSequence::SharedPtr current_goal_handle_;
   rclcpp_action::Client<NavigateSequence>::SharedPtr action_client_;
-  rclcpp::Node::SharedPtr nav2_path_node_;
-  rclcpp_action::Client<ComputePathToPose>::SharedPtr nav2_path_client_;
-  mutable std::mutex nav2_path_mutex_;
-  std::mutex nav2_path_cache_mutex_;
-  std::unordered_map<std::string, double> nav2_path_distance_cache_;
-  std::mutex nav2_path_worker_mutex_;
-  std::thread nav2_path_worker_;
-  std::atomic<bool> nav2_path_worker_running_{false};
-  std::atomic<bool> shutting_down_{false};
+  std::unique_ptr<robot_tasks::Nav2PathEstimator> nav2_path_estimator_;
   rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr pause_client_;
   rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr resume_client_;
   rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr cancel_client_;
