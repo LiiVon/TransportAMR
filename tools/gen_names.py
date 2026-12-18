@@ -16,8 +16,6 @@ from __future__ import annotations
 
 import argparse
 import pathlib
-import shutil
-import subprocess
 import sys
 import tempfile
 
@@ -29,7 +27,6 @@ TOPIC_HEADER = ROOT / "src/robot_utils/include/robot_utils/config/topic_names.hp
 SERVICE_HEADER = ROOT / "src/robot_utils/include/robot_utils/config/service_names.hpp"
 ACTION_HEADER = ROOT / "src/robot_utils/include/robot_utils/config/action_names.hpp"
 PY_MODULE = ROOT / "src/robot_utils/python/robot_utils_py/names.py"
-STYLE = ROOT / ".clang-format"
 
 TOPIC_DOC = """/**
  * @file topic_names.hpp
@@ -117,14 +114,6 @@ def render_py(data: dict) -> str:
     return "\n".join(lines)
 
 
-def format_cpp(path: pathlib.Path) -> None:
-    clang_format = shutil.which("clang-format")
-    if clang_format and STYLE.is_file():
-        subprocess.run(
-            [clang_format, f"--style=file:{STYLE}", "-i", str(path)], check=True
-        )
-
-
 def write_outputs(data: dict, out_dir: pathlib.Path) -> dict:
     topic_path = out_dir / "topic_names.hpp"
     service_path = out_dir / "service_names.hpp"
@@ -141,9 +130,7 @@ def write_outputs(data: dict, out_dir: pathlib.Path) -> dict:
         render_cpp(ACTION_DOC, "robot_utils::actions", data["actions"]),
         encoding="utf-8",
     )
-    format_cpp(topic_path)
-    format_cpp(service_path)
-    format_cpp(action_path)
+    # 生成物必须与宿主是否安装 clang-format 无关；格式化由 tools/format_cpp.sh 单独负责。
     py_path.write_text(render_py(data), encoding="utf-8")
     return {
         "topic": topic_path,
