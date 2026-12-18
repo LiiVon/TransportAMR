@@ -87,6 +87,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(chassis_hardware_interface_test test/chassis_hardware_interface_test.cpp)
   target_link_libraries(chassis_hardware_interface_test robot_chassis_hardware)
+
+  ament_add_gtest(udp_backend_test test/udp_backend_test.cpp)
+  target_link_libraries(udp_backend_test robot_hardware_backends)
   ament_target_dependencies(chassis_hardware_interface_test
     robot_interfaces_core hardware_interface rclcpp rclcpp_lifecycle)
   add_launch_test(test/test_chassis_driver_deadman.launch.py TIMEOUT 30)

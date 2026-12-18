@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -230,6 +231,7 @@ private:
     std::string error;
     if (!chassis_adapter_->Write(cmd_, &error))
     {
+      ++command_write_failures_;
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "%s command write failed: %s",
                            backend_name_.c_str(), error.c_str());
     }
@@ -337,6 +339,7 @@ private:
     std::string error;
     if (!chassis_adapter_->Write(Command{}, &error))
     {
+      ++command_write_failures_;
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
                            "%s zero command write failed during cmd_vel timeout: %s",
                            backend_name_.c_str(), error.c_str());
@@ -486,6 +489,7 @@ private:
         command_timeout_active_ ? ":cmd_vel_timeout" : ":cmd_vel_ok";
     state.status = backend_open_
                        ? system_state_.hardware_status + ":" + control_mode_ + command_health +
+                             ":write_failures=" + std::to_string(command_write_failures_) +
                              ":wheels_rpm=" + std::to_string(system_state_.wheel_speeds.rpm[0]) +
                              "," + std::to_string(system_state_.wheel_speeds.rpm[1]) + "," +
                              std::to_string(system_state_.wheel_speeds.rpm[2]) + "," +
@@ -532,6 +536,7 @@ private:
   bool connected_ = false;  // 底盘是否已连接
   bool have_cmd_vel_ = false;
   bool command_timeout_active_ = false;
+  std::uint64_t command_write_failures_ = 0;
   rclcpp::Time last_cmd_vel_stamp_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_zero_write_stamp_{0, 0, RCL_ROS_TIME};
   double wheel_x_ = 0.0;  // 轮子的X坐标

@@ -16,6 +16,7 @@
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 
+#include "robot_sensors/laser/laser_filter.hpp"
 #include "robot_utils/config/topic_names.hpp"
 
 namespace topics = robot_utils::topics;
@@ -61,52 +62,32 @@ private:
   void Filter(sensor_msgs::msg::LaserScan scan)
   {
     scan.header.frame_id = frame_id_;
-    scan.range_min = range_min_;
-    scan.range_max = range_max_;
-    if (clockwise_)
-    {
-      // 反转数据的同时必须重写角度元数据，否则每个点的角度仍按下标递增，
-      // 整幅扫描会被镜像（障碍物左右颠倒）。
-      //
-      // 推导：反转后下标 j 对应原下标 N-1-j，其物理角度为
-      //   -(old_angle_min + (N-1-j) * old_increment)
-      //   = -old_angle_max + j * old_increment
-      // 因此新序列是「从 -old_angle_max 开始、步长仍为 old_increment」，
-      // 而不是把步长取反（取反会让 angle_max 落到 [-π, π] 之外）。
-      const double old_angle_min = scan.angle_min;
-      const double old_increment = scan.angle_increment;
-      const std::size_t count = scan.ranges.size();
-      const double old_angle_max =
-          count == 0U ? old_angle_min
-                      : old_angle_min + old_increment * static_cast<double>(count - 1U);
-      std::reverse(scan.ranges.begin(), scan.ranges.end());
-      if (scan.intensities.size() == count)
-      {
-        std::reverse(scan.intensities.begin(), scan.intensities.end());
-      }
-      scan.angle_min = -old_angle_max;
-      scan.angle_increment = old_increment;
-      scan.angle_max = -old_angle_min;
-    }
-    int invalid_count = 0;
-    for (std::size_t i = 0; i < scan.ranges.size(); ++i)
-    {
-      auto &range = scan.ranges[i];
-      const double angle = scan.angle_min + static_cast<double>(i) * scan.angle_increment;
-      const bool angle_rejected = angle < angle_min_ || angle > angle_max_;
-      const bool range_rejected = !std::isfinite(range) || range < range_min_ || range > range_max_;
-      if (enable_builtin_filter_ && (range_rejected || angle_rejected))
-      {
-        range = invalid_range_as_inf_ ? std::numeric_limits<float>::infinity() : 0.0F;
-        if (i < scan.intensities.size())
-        {
-          scan.intensities[i] = 0.0F;
-        }
-        ++invalid_count;
-      }
-    }
+    robot_sensors::laser_filter::LaserScanData data;
+    data.angle_min = scan.angle_min;
+    data.angle_max = scan.angle_max;
+    data.angle_increment = scan.angle_increment;
+    data.ranges.assign(scan.ranges.begin(), scan.ranges.end());
+    data.intensities.assign(scan.intensities.begin(), scan.intensities.end());
+
+    robot_sensors::laser_filter::LaserFilterConfig config;
+    config.range_min = range_min_;
+    config.range_max = range_max_;
+    config.angle_min = angle_min_;
+    config.angle_max = angle_max_;
+    config.clockwise = clockwise_;
+    config.invalid_range_as_inf = invalid_range_as_inf_;
+    config.enable_builtin_filter = enable_builtin_filter_;
+    const auto result = robot_sensors::laser_filter::ApplyFilter(data, config);
+
+    scan.angle_min = data.angle_min;
+    scan.angle_max = data.angle_max;
+    scan.angle_increment = data.angle_increment;
+    scan.range_min = data.range_min;
+    scan.range_max = data.range_max;
+    scan.ranges.assign(data.ranges.begin(), data.ranges.end());
+    scan.intensities.assign(data.intensities.begin(), data.intensities.end());
     publisher_->publish(scan);
-    last_invalid_count_ = invalid_count;
+    last_invalid_count_ = result.invalid_count;
     diagnostics_.force_update();
   }
 

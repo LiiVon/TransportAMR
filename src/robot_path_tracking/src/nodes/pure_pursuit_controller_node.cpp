@@ -9,6 +9,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "geometry_msgs/msg/twist.hpp"
 #include "nav_msgs/msg/odometry.hpp"
@@ -137,8 +138,15 @@ private:
     }
 
     // 选择前视目标点
-    const auto target_index =
-        SelectTargetIndex(nearest_index, pose.position.x, pose.position.y, yaw);
+    std::vector<robot_path_tracking::PlanarPoint> path_points;
+    path_points.reserve(path_->poses.size());
+    for (const auto &path_pose : path_->poses)
+    {
+      path_points.push_back(
+          robot_path_tracking::PlanarPoint{path_pose.pose.position.x, path_pose.pose.position.y});
+    }
+    const auto target_index = robot_path_tracking::SelectPurePursuitTargetIndex(
+        path_points, nearest_index, pose.position.x, pose.position.y, yaw, lookahead_distance_);
     const auto &target = path_->poses[target_index].pose.position;
     const double dx = target.x - pose.position.x;
     const double dy = target.y - pose.position.y;
@@ -148,7 +156,8 @@ private:
     // 纯追踪曲率半径取“到目标点的实际距离”，而不是配置的预瞄距离：
     // 当目标点受路径末端限制而近于预瞄距离时，用配置值会低估曲率。
     const double target_distance = std::max(std::hypot(dx, dy), 0.05);
-    const double curvature = 2.0 * std::sin(heading_error) / target_distance;
+    const double curvature =
+        robot_path_tracking::PurePursuitCurvature(heading_error, target_distance);
 
     // 计算并发布速度指令
     geometry_msgs::msg::Twist cmd;
@@ -182,38 +191,6 @@ private:
   void PublishStop()
   {
     cmd_publisher_->publish(geometry_msgs::msg::Twist{});
-  }
-
-  size_t SelectTargetIndex(const int nearest_index, const double x, const double y,
-                           const double yaw) const
-  {
-    size_t first_forward_index = path_->poses.size();
-    for (size_t i = static_cast<size_t>(nearest_index); i < path_->poses.size(); ++i)
-    {
-      const double dx = path_->poses[i].pose.position.x - x;
-      const double dy = path_->poses[i].pose.position.y - y;
-
-      // 过滤机器人后方的路径点
-      if (robot_path_tracking::ForwardProjection(yaw, dx, dy) <= 0.0)
-      {
-        continue;
-      }
-      // 寻找达到前视距离的点
-      if (first_forward_index == path_->poses.size())
-      {
-        first_forward_index = i;
-      }
-      // 处理找不到合适目标点的情况
-      if (std::hypot(dx, dy) >= lookahead_distance_)
-      {
-        return i;
-      }
-    }
-    if (first_forward_index != path_->poses.size())
-    {
-      return first_forward_index;
-    }
-    return path_->poses.size() - 1;
   }
 
   void PublishError(const int nearest_index, const double lateral_error, const double heading_error,

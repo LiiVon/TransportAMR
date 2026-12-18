@@ -19,28 +19,16 @@
 #include "std_msgs/msg/u_int8_multi_array.hpp"
 #include "std_srvs/srv/trigger.hpp"
 
+#include "robot_sensors/imu/imu_100d4.hpp"
 #include "robot_utils/config/topic_names.hpp"
 #include "robot_utils/config/service_names.hpp"
 
 namespace topics = robot_utils::topics;
 namespace services = robot_utils::services;
+namespace imu100d4 = robot_sensors::imu100d4;
 
 namespace
 {
-
-  constexpr std::size_t kMaxFrameLength = 256U;
-
-  double DecodeInt16Scaled(const std::vector<uint8_t> &data, const std::size_t offset,
-                           const double scale)
-  {
-    if (offset + 1 >= data.size())
-    {
-      return 0.0;
-    }
-    const auto raw = static_cast<int16_t>(static_cast<uint16_t>(data[offset] << 8) |
-                                          static_cast<uint16_t>(data[offset + 1]));
-    return static_cast<double>(raw) / scale;
-  }
 
   geometry_msgs::msg::Quaternion QuaternionFromEuler(const double roll, const double pitch,
                                                      const double yaw)
@@ -93,9 +81,10 @@ public:
         [this](const std::shared_ptr<std_srvs::srv::Trigger::Request>,
                std::shared_ptr<std_srvs::srv::Trigger::Response> response)
         {
-          calibration_state_ = "magnetic_calibration_active";
-          response->success = true;
-          response->message = "100D4 magnetic calibration command queued";
+          calibration_state_ = "calibration_unavailable";
+          response->success = false;
+          response->message =
+              "100D4 magnetic calibration command is not implemented; no sensor command was sent";
           PublishState();
         });
     stop_calib_service_ = create_service<std_srvs::srv::Trigger>(
@@ -104,8 +93,9 @@ public:
                std::shared_ptr<std_srvs::srv::Trigger::Response> response)
         {
           calibration_state_ = "idle";
-          response->success = true;
-          response->message = "100D4 magnetic calibration stop command queued";
+          response->success = false;
+          response->message =
+              "100D4 magnetic calibration is not implemented; no sensor command was sent";
           PublishState();
         });
     timer_ = create_wall_timer(std::chrono::seconds(1),
@@ -119,75 +109,27 @@ private:
   // 数据解析
   void Parse(const std::vector<uint8_t> &bytes)
   {
-    if (bytes.empty())
+    const auto frames = parser_.AppendAndDecode(bytes, gravity_);
+    for (const auto &frame : frames)
     {
-      return;
-    }
-    // 串口是字节流：一帧可能跨多条消息，也可能一条消息里有多个帧。
-    // 因此必须维护接收缓冲，循环消费所有完整帧（原实现只取第一帧且边界判错一位）。
-    buffer_.insert(buffer_.end(), bytes.begin(), bytes.end());
-
-    std::size_t consumed = 0;
-    while (consumed + 3U <= buffer_.size())
-    {
-      if (buffer_[consumed] != 0xa5 || buffer_[consumed + 1U] != 0x5a)
-      {
-        ++consumed;
-        continue;
-      }
-      const std::size_t length = buffer_[consumed + 2U];
-      if (length < 24U || length > kMaxFrameLength)
-      {
-        ++consumed;
-        continue;
-      }
-      const std::size_t frame_size = length + 2U;
-      if (consumed + frame_size > buffer_.size())
-      {
-        // 半包：等待后续字节，不要丢弃。
-        break;
-      }
-      uint8_t checksum = 0;
-      for (std::size_t j = consumed + 2U; j < consumed + 1U + length; ++j)
-      {
-        checksum = static_cast<uint8_t>(checksum + buffer_[j]);
-      }
-      if (checksum != buffer_[consumed + 1U + length])
-      {
-        ++consumed;
-        continue;
-      }
-      std::vector<uint8_t> frame(buffer_.begin() + static_cast<long>(consumed),
-                                 buffer_.begin() + static_cast<long>(consumed + frame_size));
-      consumed += frame_size;
       PublishImu(frame);
-    }
-
-    buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<long>(consumed));
-    // 防止长期收不到有效帧导致缓冲无限增长。
-    constexpr std::size_t kMaxBufferBytes = 4096U;
-    if (buffer_.size() > kMaxBufferBytes)
-    {
-      buffer_.erase(buffer_.begin(), buffer_.end() - static_cast<long>(kMaxBufferBytes));
     }
   }
 
-  // 解析完整数据帧
-  void PublishImu(const std::vector<uint8_t> &frame)
+  // 将纯算法层解析结果转换为 ROS 2 IMU 消息
+  void PublishImu(const imu100d4::ImuFrame &decoded)
   {
     sensor_msgs::msg::Imu imu;
     imu.header.stamp = now();
     imu.header.frame_id = frame_id_;
-    const double yaw = -DecodeInt16Scaled(frame, 3, 100.0) * M_PI / 180.0;
-    const double roll = -DecodeInt16Scaled(frame, 5, 100.0) * M_PI / 180.0;
-    const double pitch = -DecodeInt16Scaled(frame, 7, 100.0) * M_PI / 180.0;
-    imu.orientation = QuaternionFromEuler(roll, pitch, yaw);
-    imu.linear_acceleration.x = -DecodeInt16Scaled(frame, 9, 1000.0) * gravity_;
-    imu.linear_acceleration.y = -DecodeInt16Scaled(frame, 11, 1000.0) * gravity_;
-    imu.linear_acceleration.z = DecodeInt16Scaled(frame, 13, 1000.0) * gravity_;
-    imu.angular_velocity.x = -DecodeInt16Scaled(frame, 15, 1000.0);
-    imu.angular_velocity.y = -DecodeInt16Scaled(frame, 17, 1000.0);
-    imu.angular_velocity.z = DecodeInt16Scaled(frame, 19, 1000.0);
+    imu.orientation =
+        QuaternionFromEuler(decoded.roll_rad, decoded.pitch_rad, decoded.yaw_rad);
+    imu.linear_acceleration.x = decoded.linear_acceleration_x;
+    imu.linear_acceleration.y = decoded.linear_acceleration_y;
+    imu.linear_acceleration.z = decoded.linear_acceleration_z;
+    imu.angular_velocity.x = decoded.angular_velocity_x;
+    imu.angular_velocity.y = decoded.angular_velocity_y;
+    imu.angular_velocity.z = decoded.angular_velocity_z;
     imu_publisher_->publish(imu);
   }
 
@@ -203,7 +145,7 @@ private:
   std::string frame_id_;
   std::string calibration_state_ = "idle";
   double gravity_ = 9.80665;
-  std::vector<uint8_t> buffer_;
+  imu100d4::FrameStreamParser parser_;
   rclcpp::Subscription<std_msgs::msg::UInt8MultiArray>::SharedPtr subscription_;
   rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_publisher_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_publisher_;

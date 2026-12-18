@@ -109,16 +109,14 @@ private:
 
     // Stanley 输出的是“前轮转向角 δ”，不能直接当角速度发布：
     // 必须先按自行车模型换算 ω = v·tan(δ)/L，否则量纲错误、增益随速度失真。
-    const double steer =
-        heading_error + std::atan2(gain_ * lateral_error, target_speed_ + softening_);
-    const double steer_angle = std::clamp(steer, -max_steer_angle_rad_, max_steer_angle_rad_);
+    const double steer_angle = robot_path_tracking::ComputeStanleySteeringAngle(
+        heading_error, lateral_error, gain_, target_speed_, softening_, max_steer_angle_rad_);
     const double speed = target_speed_ > 0.0 ? target_speed_ : 0.0;
 
     geometry_msgs::msg::Twist cmd;
     cmd.linear.x = speed;
-    cmd.angular.z = speed > 0.0 ? std::clamp(speed * std::tan(steer_angle) / wheel_base_,
-                                             -max_angular_speed_, max_angular_speed_)
-                                : 0.0;
+    cmd.angular.z = robot_path_tracking::StanleyAngularVelocity(
+        steer_angle, speed, wheel_base_, max_angular_speed_);
     cmd_publisher_->publish(cmd);
 
     PublishError(nearest_index, lateral_error, heading_error, MeasuredSpeed());

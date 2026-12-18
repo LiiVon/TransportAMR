@@ -7,6 +7,7 @@
 #include "robot_hardware/transport/serial_backend.hpp"
 
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <fcntl.h>
 #include <poll.h>
@@ -189,6 +190,9 @@ namespace robot_hardware::transport
   bool SerialBackend::WriteBytes(const std::uint8_t *data, const std::size_t size,
                                  std::string *error)
   {
+    constexpr int kMaxWriteWaitMs = 20;
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(kMaxWriteWaitMs);
     std::size_t written_total = 0;
     while (written_total < size)
     {
@@ -200,31 +204,39 @@ namespace robot_hardware::transport
       }
       if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
       {
-        // 发送缓冲已满：等待可写，最多 100 ms。
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now());
+        if (remaining.count() <= 0)
+        {
+          if (error)
+          {
+            *error = "serial write timed out after bounded wait";
+          }
+          return false;
+        }
         struct pollfd pfd
         {
           fd_, POLLOUT, 0
         };
-        const int ready = poll(&pfd, 1, 100);
+        const int wait_ms = static_cast<int>(std::min<long>(5L, remaining.count()));
+        const int ready = poll(&pfd, 1, std::max(0, wait_ms));
         if (ready > 0)
         {
           continue;
         }
-        if (error)
-        {
-          *error = "serial write timed out waiting for writable socket";
-        }
-        return false;
       }
-      if (written < 0 && errno == EINTR)
+      else if (written < 0 && errno == EINTR)
       {
         continue;
       }
-      if (error)
+      else
       {
-        *error = "Failed to write to serial port: " + std::string(std::strerror(errno));
+        if (error)
+        {
+          *error = "Failed to write to serial port: " + std::string(std::strerror(errno));
+        }
+        return false;
       }
-      return false;
     }
     return true;
   }

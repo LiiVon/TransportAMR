@@ -133,15 +133,15 @@ namespace robot_hardware::transport
     const ssize_t sent_bytes = sendto(
         fd_, data, size, 0, reinterpret_cast<sockaddr *>(&remote_addr_), sizeof(remote_addr_));
 
-    if (sent_bytes < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+    if (sent_bytes < 0)
     {
       if (error != nullptr)
       {
-        *error = std::strerror(errno);
+        *error = "Failed to send UDP command: " + std::string(std::strerror(errno));
       }
       return false;
     }
-    return sent_bytes >= 0 || errno == EAGAIN || errno == EWOULDBLOCK;
+    return true;
   }
 
   std::optional<std::string> UdpBackend::Read(std::string *error)
