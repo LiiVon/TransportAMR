@@ -1,6 +1,6 @@
 # robot_utils
 
-通用基础设施：时间/几何工具、话题名常量、系统监控与故障监督。
+通用基础设施：时间/几何工具、话题/服务/动作名常量、系统监控与故障监督。
 
 ## 1. 分层结构
 
@@ -8,7 +8,7 @@
 robot_utils/
 ├── include/robot_utils/
 │   ├── math/        # geometry_utils.hpp、time_utils.hpp
-│   └── config/      # topic_names.hpp（全项目话题名唯一来源）
+│   └── config/      # topic/service/action_names.hpp（全项目名称唯一来源）
 ├── src/nodes/       # system_monitor_node、fault_supervisor_node
 ├── config/          # diagnostic_aggregator.yaml
 ├── launch/          # diagnostics.launch.py
@@ -18,7 +18,7 @@ robot_utils/
 | 目录 | 层次 | 职责 |
 |---|---|---|
 | include/.../math/ | 工具层 | 角度归一化、位姿插值、时间换算（header-only） |
-| include/.../config/ | 常量层 | 全项目话题名常量（`robot_utils::topics`），避免字符串散落 |
+| include/.../config/ | 常量层 | 全项目话题/服务/动作名常量（`topics`/`services`/`actions`），避免字符串散落 |
 | src/nodes/ | 监督层 | 系统资源与健康监控、故障分级与降级决策 |
 
 ## 2. 节点与话题
@@ -37,11 +37,11 @@ ros2 launch robot_utils diagnostics.launch.py
 
 ## 4. 关键约束
 
-- `robot_utils` 是 header-only 接口库，不引入运行时状态。
+- `robot_utils` 对外提供 header-only 的常量/数学头，同时包含监控与故障监督节点。
 - **话题名必须从 `topic_names.hpp` 的 `robot_utils::topics::k*` 引用**，禁止再写 `"/odom"` 这类字面量：
   各包在源文件顶部加 `#include "robot_utils/config/topic_names.hpp"` 与
   `namespace topics = robot_utils::topics;`，然后写 `topics::kOdom`。
-- 服务名（`create_service` / `create_client`）不在该头文件内，仍由各域包自行定义。
+- 服务名（`create_service` / `create_client`）和 action 名（`rclcpp_action::create_server` / `create_client`）分别从 `service_names.hpp` 和 `action_names.hpp` 引用，禁止手写字面量。
 - 依赖方向：其它包依赖 `robot_utils`；`robot_utils` **不依赖任何机器人类包**
   （其启动测试用内置桩，不启动 `robot_teleop`，避免循环依赖）。
 

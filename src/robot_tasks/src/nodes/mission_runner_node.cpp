@@ -139,11 +139,13 @@
 #include "robot_tasks/workflow/payload_workflow.hpp"
 #include "robot_tasks/behavior/queued_mission_start_behavior_tree.hpp"
 
-#include "robot_utils/config/topic_names.hpp"
+#include "robot_utils/config/action_names.hpp"
 #include "robot_utils/config/service_names.hpp"
+#include "robot_utils/config/topic_names.hpp"
 
 namespace topics = robot_utils::topics;
 namespace services = robot_utils::services;
+namespace actions = robot_utils::actions;
 #include "robot_tasks/model/scenario_catalog.hpp"
 #include "robot_tasks/workflow/station_confirmation_workflow.hpp"
 #include "robot_tasks/workflow/station_sequence_workflow.hpp"

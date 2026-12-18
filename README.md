@@ -79,12 +79,15 @@ flowchart TB
 
 - Ubuntu 24.04 LTS、ROS 2 Jazzy
 - C++17、CMake ≥ 3.20、colcon、ament_cmake
+- 开发工具：Python 3 + PyYAML（见 `requirements-dev.txt`；Ubuntu 24.04 可创建虚拟环境安装，或 `sudo apt-get install python3-yaml`）
 - 依赖：`nav2_bringup`、`slam_toolbox`、`robot_localization`、`twist_mux`、`behaviortree_cpp`、`ros_gz_sim`、`ros_gz_bridge`、`laser_filters`、`xacro`、`controller_manager`、`diff_drive_controller`、`diagnostic_aggregator`
 
 ## 3. 构建
 
 ```bash
 source /opt/ros/jazzy/setup.bash
+# 安装 ROS 依赖；Python 工具依赖见 requirements-dev.txt（或安装 python3-yaml）
+rosdep install --from-paths src --ignore-src -r -y
 # 若构建时提示 No module named 'em'，把系统 dist-packages 加入 PYTHONPATH
 export PYTHONPATH=/usr/lib/python3/dist-packages:$PYTHONPATH
 colcon build --base-paths src --symlink-install
@@ -145,14 +148,15 @@ ros2 launch robot_hardware chassis_simulator.launch.py bind_host:=127.0.0.1 port
 ## 5. 测试
 
 ```bash
-colcon test --base-paths src
-colcon test-result --verbose
-python3 tools/check_conventions.py            # 命名/行数规范
-python3 tools/check_conventions.py --strict   # 发布门禁（行数超限也算失败）
+colcon test --base-paths src --return-code-on-test-failure
+colcon test-result --all --verbose
+python3 tools/gen_names.py --check             # 生成物一致性
+python3 tools/check_conventions.py --strict    # 命名/行数/action 字面量门禁
+python3 -m compileall -q src tools
 ```
 
-当前静态统计：**53 个测试文件、454 个测试宏**。实际通过/失败/跳过数量以目标 ROS 2 环境执行 `colcon test-result --all` 的结果为准，不使用历史文档中的固定测试数。
-命名规范检查已作为 `conventions` 用例接入 `colcon test`，无需单独执行也可被门禁覆盖。
+当前静态统计：**53 个测试文件、454 个测试宏**（历史基线，实际以脚本和工作区为准）。实际通过/失败/跳过数量以目标 ROS 2 环境执行 `colcon test-result --all` 的结果为准，不使用历史文档中的固定测试数。
+CI 工作流位于 `.github/workflows/ci.yml`，静态检查通过 `requirements-dev.txt` 安装 PyYAML；命名规范检查也已作为 `conventions` 用例接入 `colcon test`。
 
 业务链路端到端冒烟（mock 底盘 + 任务中枢）：
 
@@ -163,7 +167,7 @@ tools/smoke_operator_api.sh     # 14 个 REST 端点冒烟，末尾输出 OPERAT
 
 ### 已验证的行为约束
 
-以下约束都有测试或脚本守护，改动代码时不要破坏：
+以下约束是必须保持的目标约束；当前自动化覆盖与待补项见 `docs/14_项目优化需求.md`，未补齐前不能声称已全部由测试守护：
 
 | 约束 | 说明 |
 |---|---|
@@ -256,12 +260,13 @@ src/
 ## 9. 命名与代码规范
 
 - topic/service/action：`/<域>/<名称>`，不带版本/序号前缀
-- **唯一真源**：`src/robot_utils/config/names.yaml`（话题 + 服务），
-  由 `tools/gen_names.py` 生成三份产物，**勿手改生成物**：
+- **唯一真源**：`src/robot_utils/config/names.yaml`（话题 + 服务 + action），
+  由 `tools/gen_names.py` 生成四份产物，**勿手改生成物**：
   - `robot_utils/config/topic_names.hpp`（C++：`robot_utils::topics::k*`）
   - `robot_utils/config/service_names.hpp`（C++：`robot_utils::services::k*`）
-  - `python/robot_utils_py/names.py`（Python/launch：`from robot_utils_py.names import topics, services`）
-- C++ 的 `create_service/create_client` 与 launch/tools 中的 Python 均禁止直接写字面量
+  - `robot_utils/config/action_names.hpp`（C++：`robot_utils::actions::k*`）
+  - `python/robot_utils_py/names.py`（Python/launch：`from robot_utils_py.names import topics, services, actions`）
+- C++ 的 `create_service/create_client`、`rclcpp_action::create_server/create_client` 与 launch/tools 中的 Python 均禁止直接写字面量
   （`check_conventions.py` 拦截；`tools/gen_names.py --check` 校验生成物是否过期）
 - 类型/函数 `PascalCase`；变量/成员 `snake_case`（成员尾下划线）
 - ROS 句柄：`*_publisher`、`*_subscription`、`*_service`、`*_client`、`*_timer`

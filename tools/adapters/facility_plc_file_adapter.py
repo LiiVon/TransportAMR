@@ -14,7 +14,7 @@ import re
 import subprocess
 import sys
 import time
-from robot_utils_py.names import services
+from robot_utils_py.names import actions, services
 from pathlib import Path
 
 
@@ -117,8 +117,8 @@ def main():
         "finished": finished,
         "submit_response": submit.stdout.strip(),
         "source_chain": (
-            "mock PLC JSON -> /facility/execute_action -> facility resource lock -> "
-            "station mission -> /mission/navigate_sequence -> mission event audit"
+            f"mock PLC JSON -> {services.kFacilityExecuteAction} -> facility resource lock -> "
+            f"station mission -> {actions.kMissionNavigateSequence} -> mission event audit"
         ),
     }
     result_path.write_text(json.dumps(result, indent=2), encoding="utf-8")

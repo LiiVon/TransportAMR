@@ -5,7 +5,7 @@
   1. 禁止版本号前缀式命名（标识符/路径）、_srv_ 后缀、_pub/_sub 缩写、data_/tmp_ 占位名
   2. 单个 C++ 源文件不超过 1500 行
   3. 目录分层：`include/<包名>/` 与 `src/` 根层不得堆放散装源文件
-  4. 关键对外名字必须存在（topic / service 常量抽查）
+  4. 关键对外名字必须存在（topic / service / action 常量抽查）
 用法：
   python3 tools/check_conventions.py [--root src] [--strict]
 退出码 0 表示全部通过。
@@ -37,6 +37,10 @@ MAX_LINES = 1500
 # 注意：这里必须扫描**原始文本**，因为字符串在 strip_comments_and_strings 里会被屏蔽。
 LITERAL_SERVICE = re.compile(
     r"create_(?:service|client)\s*<[^;]{0,300}?\"(/[A-Za-z0-9_]+/[A-Za-z0-9_]+)\""
+)
+
+LITERAL_ACTION = re.compile(
+    r"rclcpp_action::create_(?:server|client)\s*<[^;]{0,500}?\"(/[A-Za-z0-9_]+/[A-Za-z0-9_]+)\""
 )
 
 
@@ -119,6 +123,7 @@ def constant_values(root: pathlib.Path) -> dict:
     for name, module in (
         ("topic_names.hpp", "topics"),
         ("service_names.hpp", "services"),
+        ("action_names.hpp", "actions"),
     ):
         header = root / "robot_utils/include/robot_utils/config" / name
         if not header.is_file():
@@ -201,6 +206,13 @@ def main() -> int:
             problems.append(
                 f"{path}:{line_number}: 服务名使用了字面量 {match.group(1)}，"
                 "请改用 robot_utils::services::k* 常量"
+            )
+
+        for match in LITERAL_ACTION.finditer(raw_text):
+            line_number = raw_text.count("\n", 0, match.start()) + 1
+            problems.append(
+                f"{path}:{line_number}: action 名使用了字面量 {match.group(1)}，"
+                "请改用 robot_utils::actions::k* 常量"
             )
 
         for number, (raw_line, scanned_line) in enumerate(

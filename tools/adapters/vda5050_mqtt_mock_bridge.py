@@ -15,7 +15,7 @@ import re
 import subprocess
 import time
 from datetime import datetime, timezone
-from robot_utils_py.names import services
+from robot_utils_py.names import actions, services
 from pathlib import Path
 
 
@@ -125,8 +125,9 @@ def state_payload(order, mission_id, accepted, finished, submit_response, event_
             {
                 "infoType": "source_chain",
                 "infoDescription": (
-                    "/business/submit_order(vda5050) -> station order -> mission queue -> "
-                    "/mission/navigate_sequence -> /mission/list_events"
+                    f"{services.kBusinessSubmitOrder}(vda5050) -> station order -> "
+                    f"mission queue -> {actions.kMissionNavigateSequence} -> "
+                    f"{services.kMissionListEvents}"
                 ),
             }
         ],

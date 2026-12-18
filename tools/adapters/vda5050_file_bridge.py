@@ -13,7 +13,7 @@ import re
 import subprocess
 import sys
 import time
-from robot_utils_py.names import services
+from robot_utils_py.names import actions, services
 from pathlib import Path
 
 
@@ -118,8 +118,9 @@ def main():
         "submit_response": submit.stdout.strip(),
         "event_response": event_output.strip(),
         "source_chain": (
-            "/business/submit_order(vda5050) -> station order -> preflight -> "
-            "mission queue -> /mission/navigate_sequence -> /mission/list_events"
+            f"{services.kBusinessSubmitOrder}(vda5050) -> station order -> preflight -> "
+            f"mission queue -> {actions.kMissionNavigateSequence} -> "
+            f"{services.kMissionListEvents}"
         ),
     }
     state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")

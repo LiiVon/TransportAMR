@@ -1,6 +1,6 @@
-# 话题名/服务名的唯一来源（single source of truth）。
+# 话题名/服务名/动作名的唯一来源（single source of truth）。
 # 生成：python3 tools/gen_names.py
-# 产物：topic_names.hpp / service_names.hpp / robot_utils_py/names.py，勿手改生成物。
+# 产物：topic_names.hpp / service_names.hpp / action_names.hpp / robot_utils_py/names.py，勿手改生成物。
 
 topics:
   - group: 底盘
@@ -364,3 +364,10 @@ services:
         name: "/teleop/set_manual_takeover"
       - const: kTeleopSetSource
         name: "/teleop/set_source"
+
+actions:
+  - group: mission
+    items:
+      - const: kMissionNavigateSequence
+        name: "/mission/navigate_sequence"
+        comment: "多目标导航 action（NavigateSequence）"

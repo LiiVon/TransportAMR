@@ -29,11 +29,13 @@
 #include "robot_interfaces_core/srv/get_statistics.hpp"
 #include "std_srvs/srv/trigger.hpp"
 
-#include "robot_utils/config/topic_names.hpp"
+#include "robot_utils/config/action_names.hpp"
 #include "robot_utils/config/service_names.hpp"
+#include "robot_utils/config/topic_names.hpp"
 
 namespace topics = robot_utils::topics;
 namespace services = robot_utils::services;
+namespace actions = robot_utils::actions;
 
 using namespace std::chrono_literals;
 
@@ -59,6 +61,7 @@ public:
     waypoint_follower_server_timeout_ms_ =
         declare_parameter<int>("waypoint_follower_server_timeout_ms", 1000);
     nav2_action_name_ = declare_parameter<std::string>("nav2_action_name", "/navigate_to_pose");
+    action_name_ = declare_parameter<std::string>("action_name", actions::kMissionNavigateSequence);
     nav2_server_timeout_ms_ = declare_parameter<int>("nav2_server_timeout_ms", 3000);
     simulated_motion_enabled_ = declare_parameter<bool>("simulated_motion_enabled", false);
     simulated_cmd_vel_topic_ =
@@ -140,7 +143,7 @@ public:
           response->message = "mission cancellation requested";
         });
     action_server_ = rclcpp_action::create_server<NavigateSequence>(
-        this, "/mission/navigate_sequence",
+        this, action_name_,
         [this](const auto &, const auto goal)
         {
           return HandleGoal(goal);
@@ -789,6 +792,7 @@ private:
   bool simulate_without_nav2_;
   bool simulated_motion_enabled_;
   std::string nav2_action_name_;
+  std::string action_name_;
   std::string waypoint_follower_action_name_;
   std::string simulated_cmd_vel_topic_;
   std::string simulated_odom_topic_;

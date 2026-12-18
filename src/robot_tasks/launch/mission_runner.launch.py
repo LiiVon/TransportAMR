@@ -3,7 +3,7 @@ from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
-from robot_utils_py.names import services
+from robot_utils_py.names import actions, services
 
 
 def generate_launch_description():
@@ -103,7 +103,9 @@ def generate_launch_description():
             DeclareLaunchArgument("autostart", default_value="false"),
             DeclareLaunchArgument("use_sim_time", default_value="false"),
             DeclareLaunchArgument("server_timeout_ms", default_value="5000"),
-            DeclareLaunchArgument("action_name", default_value="/mission/navigate_sequence"),
+            DeclareLaunchArgument(
+                "action_name", default_value=actions.kMissionNavigateSequence
+            ),
             DeclareLaunchArgument("pause_service_name", default_value=services.kMissionPause),
             DeclareLaunchArgument("resume_service_name", default_value=services.kMissionResume),
             DeclareLaunchArgument("cancel_service_name", default_value=services.kMissionCancel),

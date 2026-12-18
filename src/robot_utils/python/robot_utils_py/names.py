@@ -1,8 +1,8 @@
-"""话题名/服务名常量（自动生成，勿手改）。
+"""话题名/服务名/动作名常量（自动生成，勿手改）。
 
 真源：`src/robot_utils/config/names.yaml`
 生成：`python3 tools/gen_names.py`
-与 C++ 侧 `topic_names.hpp` / `service_names.hpp` 一一对应，供 launch 与 Python 工具使用。
+与 C++ 侧 `topic_names.hpp` / `service_names.hpp` / `action_names.hpp` 一一对应，供 launch 与 Python 工具使用。
 """
 
 
@@ -217,4 +217,10 @@ class services:
     kTeleopSetSource = "/teleop/set_source"
 
 
-__all__ = ["topics", "services"]
+class actions:
+    # ---------------- mission ----------------
+    # 多目标导航 action（NavigateSequence）
+    kMissionNavigateSequence = "/mission/navigate_sequence"
+
+
+__all__ = ["topics", "services", "actions"]

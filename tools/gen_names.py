@@ -4,6 +4,7 @@
 源：    src/robot_utils/config/names.yaml
 产物：  src/robot_utils/include/robot_utils/config/topic_names.hpp
         src/robot_utils/include/robot_utils/config/service_names.hpp
+        src/robot_utils/include/robot_utils/config/action_names.hpp
         src/robot_utils/python/robot_utils_py/names.py
 
 用法：
@@ -26,6 +27,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "src/robot_utils/config/names.yaml"
 TOPIC_HEADER = ROOT / "src/robot_utils/include/robot_utils/config/topic_names.hpp"
 SERVICE_HEADER = ROOT / "src/robot_utils/include/robot_utils/config/service_names.hpp"
+ACTION_HEADER = ROOT / "src/robot_utils/include/robot_utils/config/action_names.hpp"
 PY_MODULE = ROOT / "src/robot_utils/python/robot_utils_py/names.py"
 STYLE = ROOT / ".clang-format"
 
@@ -53,18 +55,30 @@ SERVICE_DOC = """/**
  * 本文件只放字符串、不含接口类型，因此 `robot_utils` 的依赖方向不变。
  */"""
 
-PY_DOC = '''"""话题名/服务名常量（自动生成，勿手改）。
+ACTION_DOC = """/**
+ * @file action_names.hpp
+ * @brief 全项目 action 名常量（常量配置层，自动生成）。
+ * @details 所属包：`robot_utils`；所在层次：常量配置层。
+ *
+ * 这里是 action 名的唯一来源：`rclcpp_action::create_server` /
+ * `rclcpp_action::create_client` 应引用本文件常量，不再手写
+ * `"/mission/navigate_sequence"` 这类字面量（由 `tools/check_conventions.py` 把关）。
+ *
+ * 生成方式：`python3 tools/gen_names.py`，真源是 `config/names.yaml`，**勿手改本文件**。
+ */"""
+
+PY_DOC = '''"""话题名/服务名/动作名常量（自动生成，勿手改）。
 
 真源：`src/robot_utils/config/names.yaml`
 生成：`python3 tools/gen_names.py`
-与 C++ 侧 `topic_names.hpp` / `service_names.hpp` 一一对应，供 launch 与 Python 工具使用。
+与 C++ 侧 `topic_names.hpp` / `service_names.hpp` / `action_names.hpp` 一一对应，供 launch 与 Python 工具使用。
 """'''
 
 
 def load() -> dict:
     with SOURCE.open(encoding="utf-8") as stream:
         data = yaml.safe_load(stream)
-    for section in ("topics", "services"):
+    for section in ("topics", "services", "actions"):
         if section not in data:
             raise SystemExit(f"{SOURCE}: 缺少 `{section}` 段")
     return data
@@ -87,7 +101,7 @@ def render_cpp(doc: str, namespace: str, groups: list) -> str:
 
 def render_py(data: dict) -> str:
     lines = [PY_DOC, "", ""]
-    for section, cls in (("topics", "topics"), ("services", "services")):
+    for section, cls in (("topics", "topics"), ("services", "services"), ("actions", "actions")):
         lines.append(f"class {cls}:")
         for group in data[section]:
             lines.append(f"    # ---------------- {group['group']} ----------------")
@@ -98,7 +112,7 @@ def render_py(data: dict) -> str:
                 lines.append(f'    {item["const"]} = "{item["name"]}"')
         lines.append("")
         lines.append("")
-    lines.append("__all__ = [\"topics\", \"services\"]")
+    lines.append("__all__ = [\"topics\", \"services\", \"actions\"]")
     lines.append("")
     return "\n".join(lines)
 
@@ -114,6 +128,7 @@ def format_cpp(path: pathlib.Path) -> None:
 def write_outputs(data: dict, out_dir: pathlib.Path) -> dict:
     topic_path = out_dir / "topic_names.hpp"
     service_path = out_dir / "service_names.hpp"
+    action_path = out_dir / "action_names.hpp"
     py_path = out_dir / "names.py"
     topic_path.write_text(
         render_cpp(TOPIC_DOC, "robot_utils::topics", data["topics"]), encoding="utf-8"
@@ -122,10 +137,20 @@ def write_outputs(data: dict, out_dir: pathlib.Path) -> dict:
         render_cpp(SERVICE_DOC, "robot_utils::services", data["services"]),
         encoding="utf-8",
     )
+    action_path.write_text(
+        render_cpp(ACTION_DOC, "robot_utils::actions", data["actions"]),
+        encoding="utf-8",
+    )
     format_cpp(topic_path)
     format_cpp(service_path)
+    format_cpp(action_path)
     py_path.write_text(render_py(data), encoding="utf-8")
-    return {"topic": topic_path, "service": service_path, "py": py_path}
+    return {
+        "topic": topic_path,
+        "service": service_path,
+        "action": action_path,
+        "py": py_path,
+    }
 
 
 def main() -> int:
@@ -141,6 +166,7 @@ def main() -> int:
             for key, target in (
                 ("topic", TOPIC_HEADER),
                 ("service", SERVICE_HEADER),
+                ("action", ACTION_HEADER),
                 ("py", PY_MODULE),
             ):
                 if produced[key].read_text(encoding="utf-8") != target.read_text(
@@ -152,11 +178,12 @@ def main() -> int:
             for item in stale:
                 print("  -", item)
             return 1
-        print("names.yaml 与生成物一致：topic_names.hpp / service_names.hpp / names.py")
+        print("names.yaml 与生成物一致：topic_names.hpp / service_names.hpp / action_names.hpp / names.py")
         return 0
 
     TOPIC_HEADER.parent.mkdir(parents=True, exist_ok=True)
     SERVICE_HEADER.parent.mkdir(parents=True, exist_ok=True)
+    ACTION_HEADER.parent.mkdir(parents=True, exist_ok=True)
     PY_MODULE.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         produced = write_outputs(data, pathlib.Path(tmp))
@@ -164,10 +191,14 @@ def main() -> int:
         SERVICE_HEADER.write_text(
             produced["service"].read_text(encoding="utf-8"), encoding="utf-8"
         )
+        ACTION_HEADER.write_text(
+            produced["action"].read_text(encoding="utf-8"), encoding="utf-8"
+        )
         PY_MODULE.write_text(produced["py"].read_text(encoding="utf-8"), encoding="utf-8")
     topics = sum(len(g["items"]) for g in data["topics"])
     services = sum(len(g["items"]) for g in data["services"])
-    print(f"已生成：topics={topics} 个，services={services} 个")
+    actions = sum(len(g["items"]) for g in data["actions"])
+    print(f"已生成：topics={topics} 个，services={services} 个，actions={actions} 个")
     return 0
 
 

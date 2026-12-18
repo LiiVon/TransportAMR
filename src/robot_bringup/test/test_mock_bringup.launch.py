@@ -18,7 +18,7 @@ from std_msgs.msg import Bool, String
 from launch_testing_ros import WaitForTopics
 from launch.substitutions import PathJoinSubstitution
 from launch_ros.substitutions import FindPackageShare
-from robot_utils_py.names import services, topics
+from robot_utils_py.names import actions, services, topics
 
 
 def generate_test_description():
@@ -197,7 +197,7 @@ class TestMockBringup(unittest.TestCase):
         node = rclpy.create_node("mock_bringup_action_test", context=context)
         executor = SingleThreadedExecutor(context=context)
         executor.add_node(node)
-        client = ActionClient(node, NavigateSequence, "/mission/navigate_sequence")
+        client = ActionClient(node, NavigateSequence, actions.kMissionNavigateSequence)
         try:
             self.assertTrue(client.wait_for_server(timeout_sec=10.0))
             goal = NavigateSequence.Goal()
