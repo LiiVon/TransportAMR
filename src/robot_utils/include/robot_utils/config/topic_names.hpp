@@ -76,4 +76,7 @@ namespace robot_utils::topics
   constexpr const char *kSimTimeline = "/sim/timeline";  // 仿真演示时间线文本
   constexpr const char *kRobot2Odom = "/robot_2/odom";  // 仿真第二台车里程计
 
+  // ---------------- mission ----------------
+  constexpr const char *kMissionState = "/mission/state";  // 任务中枢状态，mission_runner 发布
+
 }  // namespace robot_utils::topics

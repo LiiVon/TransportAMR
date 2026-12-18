@@ -122,7 +122,7 @@
     resume_client_ = create_client<std_srvs::srv::Trigger>(resume_service_name_);
     cancel_client_ = create_client<std_srvs::srv::Trigger>(cancel_service_name_);
     state_publisher_ =
-        create_publisher<robot_interfaces_core::msg::RobotState>("/mission/state", 10);
+        create_publisher<robot_interfaces_core::msg::RobotState>(topics::kMissionState, 10);
     payload_state_publisher_ = create_publisher<robot_interfaces_facility::msg::PayloadState>(
         topics::kFacilityPayloadState, 10);
     localization_health_publisher_ =

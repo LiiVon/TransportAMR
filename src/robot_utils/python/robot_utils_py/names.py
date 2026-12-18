@@ -102,6 +102,9 @@ class topics:
     kSimTimeline = "/sim/timeline"
     # 仿真第二台车里程计
     kRobot2Odom = "/robot_2/odom"
+    # ---------------- mission ----------------
+    # 任务中枢状态，mission_runner 发布
+    kMissionState = "/mission/state"
 
 
 class services:

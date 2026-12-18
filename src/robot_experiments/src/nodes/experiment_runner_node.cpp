@@ -1,29 +1,23 @@
 /**
  * @file experiment_runner_node.cpp
- * @brief 实验运行器节点（节点入口层）。
- * 采集机器人运行过程中的数据，计算实验指标，并生成 CSV、JSON 实验报告
+ * @brief 实验运行器节点（节点入口层）：在显式实验窗口内聚合跟踪/里程/任务结果并输出报告。
  * @details 所属包：`robot_experiments`；所在层次：节点入口层。
  */
-
-//  这个节点主要完成四件事：
-// 1. 订阅路径跟踪误差，记录控制器运行表现。
-// 2. 订阅里程计，计算机器人实际行驶距离。
-// 3. 定时发布导航统计信息。
-// 4. 节点退出时生成 JSON 报告，运行过程中持续写入 CSV。
 
 #include <chrono>
 #include <cmath>
 #include <fstream>
 #include <memory>
-#include <stdexcept>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "robot_experiments/core/experiment_metrics.hpp"
 #include "robot_interfaces_core/msg/navigation_statistics.hpp"
+#include "robot_interfaces_core/msg/robot_state.hpp"
 #include "robot_interfaces_core/msg/tracking_error.hpp"
-
 #include "robot_utils/config/topic_names.hpp"
 
 namespace topics = robot_utils::topics;
@@ -42,42 +36,41 @@ public:
     scenario_name_ = declare_parameter<std::string>("scenario_name", "tracking_benchmark");
     path_file_ = declare_parameter<std::string>("path_file", "");
     odom_topic_ = declare_parameter<std::string>("odom_topic", topics::kOdom);
+    sample_timeout_s_ = declare_parameter<double>("sample_timeout_s", 2.0);
+    metrics_.SetSampleTimeout(sample_timeout_s_);
+
     csv_.open(output_csv_, std::ios::out | std::ios::trunc);
     if (!csv_)
     {
       throw std::runtime_error("failed to open experiment output: " + output_csv_);
     }
-    csv_
-        << "stamp,controller,lateral_error,heading_error,target_speed,actual_speed,nearest_path_index\n";
+    csv_ << "stamp,mission_id,experiment_state,controller,lateral_error,heading_error,"
+            "target_speed,actual_speed,nearest_path_index\n";
+
+    mission_state_subscription_ = create_subscription<robot_interfaces_core::msg::RobotState>(
+        topics::kMissionState, 10,
+        [this](robot_interfaces_core::msg::RobotState::SharedPtr msg)
+        {
+          OnMissionState(*msg);
+        });
     tracking_subscription_ = create_subscription<robot_interfaces_core::msg::TrackingError>(
         topics::kTrackingError, 50,
         [this](robot_interfaces_core::msg::TrackingError::SharedPtr msg)
         {
           OnTrackingError(*msg);
         });
-    // 里程必须来自真实位姿变化，不能用“误差累加”冒充。
     odom_subscription_ = create_subscription<nav_msgs::msg::Odometry>(
         odom_topic_, 20,
         [this](nav_msgs::msg::Odometry::SharedPtr msg)
         {
-          const double x = msg->pose.pose.position.x;
-          const double y = msg->pose.pose.position.y;
-          if (samples_ == 0)
-          {
-            last_odom_x_ = x;
-            last_odom_y_ = y;
-            return;
-          }
-          travelled_distance_m_ += std::hypot(x - last_odom_x_, y - last_odom_y_);
-          last_odom_x_ = x;
-          last_odom_y_ = y;
+          metrics_.ObserveOdom(msg->pose.pose.position.x, msg->pose.pose.position.y);
         });
     stats_publisher_ = create_publisher<robot_interfaces_core::msg::NavigationStatistics>(
         topics::kExperimentStatistics, 10);
     timer_ = create_wall_timer(1s,
                                [this]()
                                {
-                                 PublishStatistics();
+                                 OnTimer();
                                });
   }
 
@@ -87,13 +80,6 @@ public:
   }
 
 private:
-  double RunDurationSeconds() const
-  {
-    return samples_ == 0 || first_stamp_sec_ < 0.0
-               ? 0.0
-               : std::max(0.0, last_stamp_sec_ - first_stamp_sec_);
-  }
-
   static std::string JsonEscape(const std::string &value)
   {
     std::ostringstream out;
@@ -110,6 +96,12 @@ private:
       case '\n':
         out << "\\n";
         break;
+      case '\r':
+        out << "\\r";
+        break;
+      case '\t':
+        out << "\\t";
+        break;
       default:
         out << c;
         break;
@@ -118,42 +110,96 @@ private:
     return out.str();
   }
 
-  void OnTrackingError(const robot_interfaces_core::msg::TrackingError &error)
+  void OnMissionState(const robot_interfaces_core::msg::RobotState &state)
   {
-    ++samples_;
-    last_stamp_sec_ = rclcpp::Time(error.header.stamp).seconds();
-    if (first_stamp_sec_ < 0.0)
+    mission_state_seen_ = true;
+    const double stamp = now().seconds();
+    const std::string &name = state.state;
+    if (name == "STARTING" || name == "RUNNING" || name == "PAUSED")
     {
-      first_stamp_sec_ = last_stamp_sec_;
+      if (!metrics_.Active())
+      {
+        metrics_.Start(state.active_goal_id, stamp);
+      }
+      else
+      {
+        metrics_.AdoptMissionIdIfEmpty(state.active_goal_id);
+      }
+      return;
     }
-    last_controller_name_ =
-        error.controller_name.empty() ? controller_name_ : error.controller_name;
-    last_nearest_path_index_ = error.nearest_path_index;
-    sum_abs_lateral_error_ += std::abs(error.lateral_error);
-    sum_abs_heading_error_ += std::abs(error.heading_error);
-    csv_ << last_stamp_sec_ << ',' << last_controller_name_ << ',' << error.lateral_error << ','
-         << error.heading_error << ',' << error.target_speed << ',' << error.actual_speed << ','
-         << error.nearest_path_index << '\n';
+    if (!metrics_.Active())
+    {
+      return;
+    }
+    if (name == "FINISHED")
+    {
+      metrics_.Finish(robot_experiments::ExperimentOutcome::kSucceeded, stamp, state.message);
+    }
+    else if (name == "ERROR")
+    {
+      metrics_.Finish(robot_experiments::ExperimentOutcome::kFailed, stamp, state.message);
+    }
+    else if (name == "CANCELED")
+    {
+      metrics_.Finish(robot_experiments::ExperimentOutcome::kCanceled, stamp, state.message);
+    }
   }
 
-  void PublishStatistics()
+  void OnTrackingError(const robot_interfaces_core::msg::TrackingError &error)
   {
+    const double stamp = rclcpp::Time(error.header.stamp).seconds();
+    // 独立跟踪 benchmark 没有任务中枢时，用首条跟踪采样开启显式实验窗口。
+    if (!metrics_.Active() && !mission_state_seen_)
+    {
+      metrics_.Start("", stamp);
+    }
+    if (!metrics_.Active())
+    {
+      return;
+    }
+    robot_experiments::TrackingSample sample;
+    sample.stamp_sec = stamp;
+    sample.lateral_error = error.lateral_error;
+    sample.heading_error = error.heading_error;
+    sample.target_speed = error.target_speed;
+    sample.actual_speed = error.actual_speed;
+    sample.nearest_path_index = error.nearest_path_index;
+    sample.controller_name = error.controller_name;
+    metrics_.ObserveTracking(sample);
+    const auto snapshot = metrics_.Snapshot(stamp);
+    csv_ << stamp << ',' << snapshot.mission_id << ',' << snapshot.state << ','
+         << (snapshot.last_controller_name.empty() ? controller_name_ : snapshot.last_controller_name)
+         << ',' << error.lateral_error << ',' << error.heading_error << ',' << error.target_speed
+         << ',' << error.actual_speed << ',' << error.nearest_path_index << '\n';
+  }
+
+  void OnTimer()
+  {
+    const double stamp = now().seconds();
+    if (metrics_.Active() && metrics_.MissionId().empty() &&
+        metrics_.HasAutoFinishTimeout(stamp))
+    {
+      metrics_.Finish(robot_experiments::ExperimentOutcome::kUnknown, stamp,
+                      "tracking sample timeout");
+    }
+    PublishStatistics(stamp);
+  }
+
+  void PublishStatistics(const double stamp)
+  {
+    const auto snapshot = metrics_.Snapshot(stamp);
     robot_interfaces_core::msg::NavigationStatistics stats;
     stats.header.stamp = now();
-    // 本节点跟踪的是“一次控制器运行”：有采样才计一次目标，
-    // 之前的实现把误差消息条数当目标数、把误差和当里程，指标完全失真。
-    const bool has_run = samples_ > 0;
-    const double duration = has_run && first_stamp_sec_ >= 0.0
-                                ? std::max(0.0, last_stamp_sec_ - first_stamp_sec_)
-                                : 0.0;
-    stats.total_goals = has_run ? 1 : 0;
-    stats.succeeded_goals = has_run ? 1 : 0;
-    stats.failed_goals = 0;
-    stats.success_rate = has_run ? 1.0 : 0.0;
-    stats.total_distance_m = travelled_distance_m_;
-    stats.last_navigation_time_s = duration;
+    stats.total_goals = snapshot.total_goals;
+    stats.succeeded_goals = snapshot.succeeded_goals;
+    stats.failed_goals = snapshot.failed_goals;
+    stats.success_rate = snapshot.success_rate;
+    stats.total_distance_m = snapshot.travelled_distance_m;
+    stats.last_navigation_time_s = snapshot.run_duration_s;
     stats.mean_navigation_time_s =
-        stats.succeeded_goals == 0 ? 0.0 : stats.last_navigation_time_s / stats.succeeded_goals;
+        snapshot.succeeded_goals == 0
+            ? 0.0
+            : snapshot.run_duration_s / static_cast<double>(snapshot.succeeded_goals);
     stats.recovery_count = 0;
     stats_publisher_->publish(stats);
   }
@@ -167,28 +213,41 @@ private:
     std::ofstream json(output_json_, std::ios::out | std::ios::trunc);
     if (!json)
     {
-      RCLCPP_ERROR(get_logger(), "failed to open experiment json output: %s", output_json_.c_str());
+      RCLCPP_ERROR(get_logger(), "failed to open experiment json output: %s",
+                   output_json_.c_str());
       return;
     }
-    const double mean_lateral = samples_ == 0 ? 0.0 : sum_abs_lateral_error_ / samples_;
-    const double mean_heading = samples_ == 0 ? 0.0 : sum_abs_heading_error_ / samples_;
-    json
-        << "{\n"
-        << "  \"scenario_name\": \"" << JsonEscape(scenario_name_) << "\",\n"
-        << "  \"controller_name\": \"" << JsonEscape(last_controller_name_) << "\",\n"
-        << "  \"path_file\": \"" << JsonEscape(path_file_) << "\",\n"
-        << "  \"output_csv\": \"" << JsonEscape(output_csv_) << "\",\n"
-        << "  \"samples\": " << samples_ << ",\n"
-        << "  \"last_stamp_sec\": " << last_stamp_sec_ << ",\n"
-        << "  \"mean_abs_lateral_error\": " << mean_lateral << ",\n"
-        << "  \"mean_abs_heading_error\": " << mean_heading << ",\n"
-        << "  \"sum_abs_lateral_error\": " << sum_abs_lateral_error_ << ",\n"
-        << "  \"sum_abs_heading_error\": " << sum_abs_heading_error_ << ",\n"
-        << "  \"travelled_distance_m\": " << travelled_distance_m_ << ",\n"
-        << "  \"run_duration_s\": " << RunDurationSeconds() << ",\n"
-        << "  \"last_nearest_path_index\": " << last_nearest_path_index_ << ",\n"
-        << "  \"interface_chain\": \"reference_path -> tracking_controller -> tracking_cmd_vel -> cmd_vel_mux -> cmd_vel -> odom -> tracking_error\"\n"
-        << "}\n";
+    const auto snapshot = metrics_.Snapshot(now().seconds());
+    const std::string controller =
+        snapshot.last_controller_name.empty() || snapshot.last_controller_name == "unknown"
+            ? controller_name_
+            : snapshot.last_controller_name;
+    json << "{\n"
+         << "  \"scenario_name\": \"" << JsonEscape(scenario_name_) << "\",\n"
+         << "  \"mission_id\": \"" << JsonEscape(snapshot.mission_id) << "\",\n"
+         << "  \"experiment_state\": \"" << JsonEscape(snapshot.state) << "\",\n"
+         << "  \"controller_name\": \"" << JsonEscape(controller) << "\",\n"
+         << "  \"path_file\": \"" << JsonEscape(path_file_) << "\",\n"
+         << "  \"output_csv\": \"" << JsonEscape(output_csv_) << "\",\n"
+         << "  \"samples\": " << snapshot.samples << ",\n"
+         << "  \"started_at_sec\": " << snapshot.started_at_sec << ",\n"
+         << "  \"finished_at_sec\": " << snapshot.finished_at_sec << ",\n"
+         << "  \"run_duration_s\": " << snapshot.run_duration_s << ",\n"
+         << "  \"mean_abs_lateral_error\": " << snapshot.mean_abs_lateral_error << ",\n"
+         << "  \"mean_abs_heading_error\": " << snapshot.mean_abs_heading_error << ",\n"
+         << "  \"sum_abs_lateral_error\": " << snapshot.sum_abs_lateral_error << ",\n"
+         << "  \"sum_abs_heading_error\": " << snapshot.sum_abs_heading_error << ",\n"
+         << "  \"travelled_distance_m\": " << snapshot.travelled_distance_m << ",\n"
+         << "  \"total_goals\": " << snapshot.total_goals << ",\n"
+         << "  \"succeeded_goals\": " << snapshot.succeeded_goals << ",\n"
+         << "  \"failed_goals\": " << snapshot.failed_goals << ",\n"
+         << "  \"success_rate\": " << snapshot.success_rate << ",\n"
+         << "  \"last_nearest_path_index\": " << snapshot.last_nearest_path_index << ",\n"
+         << "  \"final_message\": \"" << JsonEscape(snapshot.final_message) << "\",\n"
+         << "  \"interface_chain\": \"reference_path -> tracking_controller -> tracking_cmd_vel -> "
+            "cmd_vel_mux -> cmd_vel -> odom -> tracking_error; /mission/state -> experiment "
+            "window\"\n"
+         << "}\n";
   }
 
   std::string output_csv_;
@@ -196,21 +255,18 @@ private:
   std::string controller_name_;
   std::string scenario_name_;
   std::string path_file_;
-  std::ofstream csv_;
-  size_t samples_ = 0;
-  double last_stamp_sec_ = 0.0;
-  double sum_abs_lateral_error_ = 0.0;
-  double sum_abs_heading_error_ = 0.0;
-  int last_nearest_path_index_ = -1;
-  std::string last_controller_name_ = "unknown";
   std::string odom_topic_;
-  double first_stamp_sec_ = -1.0;
-  double travelled_distance_m_ = 0.0;
-  double last_odom_x_ = 0.0;
-  double last_odom_y_ = 0.0;
+  double sample_timeout_s_ = 2.0;
+  bool mission_state_seen_ = false;
+  robot_experiments::ExperimentMetrics metrics_;
+  std::ofstream csv_;
+  rclcpp::Subscription<robot_interfaces_core::msg::RobotState>::SharedPtr
+      mission_state_subscription_;
+  rclcpp::Subscription<robot_interfaces_core::msg::TrackingError>::SharedPtr
+      tracking_subscription_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_subscription_;
-  rclcpp::Subscription<robot_interfaces_core::msg::TrackingError>::SharedPtr tracking_subscription_;
-  rclcpp::Publisher<robot_interfaces_core::msg::NavigationStatistics>::SharedPtr stats_publisher_;
+  rclcpp::Publisher<robot_interfaces_core::msg::NavigationStatistics>::SharedPtr
+      stats_publisher_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
 

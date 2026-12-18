@@ -150,6 +150,11 @@ topics:
       - const: kRobot2Odom
         name: "/robot_2/odom"
         comment: "仿真第二台车里程计"
+  - group: mission
+    items:
+      - const: kMissionState
+        name: "/mission/state"
+        comment: "任务中枢状态，mission_runner 发布"
 
 services:
   - group: business
