@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -155,11 +156,38 @@ public:
         },
         [this](const auto goal_handle)
         {
-          std::thread{[this, goal_handle]()
-                      {
-                        Execute(goal_handle);
-                      }}
-              .detach();
+          std::lock_guard<std::mutex> lock(worker_mutex_);
+          if (worker_thread_.joinable())
+          {
+            worker_thread_.join();
+          }
+          try
+          {
+            worker_thread_ = std::thread([this, goal_handle]()
+                                         {
+                                           ExecuteSafely(goal_handle);
+                                         });
+          }
+          catch (const std::exception &error)
+          {
+            active_ = false;
+            paused_ = false;
+            RCLCPP_ERROR(get_logger(), "failed to start navigate sequence worker: %s",
+                         error.what());
+            auto result = std::make_shared<NavigateSequence::Result>();
+            result->success = false;
+            result->message = error.what();
+            result->state = "failed";
+            try
+            {
+              goal_handle->abort(result);
+            }
+            catch (const std::exception &callback_error)
+            {
+              RCLCPP_WARN(get_logger(), "failed to abort goal after worker start error: %s",
+                          callback_error.what());
+            }
+          }
         });
     timer_ = create_wall_timer(200ms,
                                [this]()
@@ -168,7 +196,27 @@ public:
                                });
   }
 
+  ~NavigateSequenceServerNode() override
+  {
+    cancelled_ = true;
+    paused_ = false;
+    std::lock_guard<std::mutex> lock(worker_mutex_);
+    if (worker_thread_.joinable())
+    {
+      worker_thread_.join();
+    }
+  }
+
 private:
+  enum class GoalRunResult
+  {
+    kSucceeded,
+    kFailed,
+    kPaused,
+    kCancelled,
+    kFatal,
+  };
+
   template <typename ResponseT>
   void SetPaused(const bool paused, const std::shared_ptr<ResponseT> response)
   {
@@ -208,7 +256,49 @@ private:
       RCLCPP_WARN(get_logger(), "reject navigate sequence while another mission is active");
       return rclcpp_action::GoalResponse::REJECT;
     }
+    paused_ = false;
+    cancelled_ = false;
     return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+  }
+
+  void ExecuteSafely(const std::shared_ptr<GoalHandleNavigateSequence> goal_handle)
+  {
+    try
+    {
+      Execute(goal_handle);
+    }
+    catch (const std::exception &error)
+    {
+      HandleExecutionException(goal_handle, error.what());
+    }
+    catch (...)
+    {
+      HandleExecutionException(goal_handle, "unknown exception");
+    }
+    active_ = false;
+    paused_ = false;
+  }
+
+  void HandleExecutionException(
+      const std::shared_ptr<GoalHandleNavigateSequence> &goal_handle,
+      const std::string &message)
+  {
+    active_ = false;
+    paused_ = false;
+    RCLCPP_ERROR(get_logger(), "navigate sequence execution failed: %s", message.c_str());
+    try
+    {
+      auto result = std::make_shared<NavigateSequence::Result>();
+      result->success = false;
+      result->message = message;
+      result->state = "failed";
+      goal_handle->abort(result);
+    }
+    catch (const std::exception &callback_error)
+    {
+      RCLCPP_WARN(get_logger(), "failed to report navigation exception: %s",
+                  callback_error.what());
+    }
   }
 
   void Execute(const std::shared_ptr<GoalHandleNavigateSequence> goal_handle)
@@ -254,32 +344,70 @@ private:
     }
     else
     {
-      for (int i = 0; rclcpp::ok() && i < TotalGoals(); ++i)
+      int index = 0;
+      while (rclcpp::ok() && index < TotalGoals())
       {
-        SetCurrentGoalIndex(i);
-        PublishCurrentGoal(goal->goals[i]);
+        SetCurrentGoalIndex(index);
+        PublishCurrentGoal(goal->goals[static_cast<std::size_t>(index)]);
         if (goal_handle->is_canceling() || cancelled_)
         {
           FinishCancelled(goal_handle, succeeded, failed);
           return;
         }
         WaitWhilePaused(goal_handle, "paused before goal");
-        const bool ok = nav2_available ? RunNav2Goal(goal->goals[i], goal_handle)
-                                       : RunSimulatedGoal(goal->goals[i], goal_handle);
-        if (ok)
+        if (!rclcpp::ok())
+        {
+          break;
+        }
+        if (goal_handle->is_canceling() || cancelled_)
+        {
+          FinishCancelled(goal_handle, succeeded, failed);
+          return;
+        }
+
+        const auto result =
+            nav2_available
+                ? RunNav2Goal(goal->goals[static_cast<std::size_t>(index)], goal_handle)
+                : RunSimulatedGoal(goal->goals[static_cast<std::size_t>(index)], goal_handle);
+        if (result == GoalRunResult::kSucceeded)
         {
           ++succeeded;
           AddSucceededGoals(1);
+          ++index;
+        }
+        else if (result == GoalRunResult::kPaused)
+        {
+          // 子目标已取消并确认落地；保留同一 index，恢复后重新下发。
+          continue;
+        }
+        else if (result == GoalRunResult::kCancelled)
+        {
+          FinishCancelled(goal_handle, succeeded, failed);
+          return;
+        }
+        else if (result == GoalRunResult::kFatal)
+        {
+          FinishFailure(goal_handle, "failed to stop active navigation child goal");
+          return;
         }
         else
         {
           ++failed;
           AddFailedGoals(1);
+          ++index;
         }
       }
     }
 
+    if (!rclcpp::ok())
+    {
+      active_ = false;
+      paused_ = false;
+      return;
+    }
+
     active_ = false;
+    paused_ = false;
     const double elapsed = (now() - started).seconds();
     {
       std::lock_guard<std::mutex> lock(stats_mutex_);
@@ -301,7 +429,6 @@ private:
 
   void BeginMission(const int total_goals)
   {
-    cancelled_ = false;
     {
       std::lock_guard<std::mutex> lock(stats_mutex_);
       current_goal_index_ = 0;
@@ -343,8 +470,9 @@ private:
     current_path_publisher_->publish(path);
   }
 
-  bool RunNav2Goal(const geometry_msgs::msg::PoseStamped &pose,
-                   const std::shared_ptr<GoalHandleNavigateSequence> &sequence_handle)
+  GoalRunResult RunNav2Goal(
+      const geometry_msgs::msg::PoseStamped &pose,
+      const std::shared_ptr<GoalHandleNavigateSequence> &sequence_handle)
   {
     NavigateToPose::Goal nav2_goal;
     nav2_goal.pose = pose;
@@ -362,13 +490,14 @@ private:
     auto goal_future = nav2_client_->async_send_goal(nav2_goal, goal_options);
     if (!WaitForFuture(goal_future, sequence_handle, "waiting for Nav2 goal acceptance"))
     {
-      return false;
+      return (sequence_handle->is_canceling() || cancelled_) ? GoalRunResult::kCancelled
+                                                             : GoalRunResult::kFailed;
     }
     auto nav2_goal_handle = goal_future.get();
     if (!nav2_goal_handle)
     {
       PublishSequenceFeedback(sequence_handle, "failed", "Nav2 rejected goal");
-      return false;
+      return GoalRunResult::kFailed;
     }
 
     auto result_future = nav2_client_->async_get_result(nav2_goal_handle);
@@ -376,24 +505,34 @@ private:
     {
       if (sequence_handle->is_canceling() || cancelled_)
       {
-        nav2_client_->async_cancel_goal(nav2_goal_handle);
-        return false;
+        CancelAndWait(nav2_client_, nav2_goal_handle, result_future, "Nav2 goal");
+        return GoalRunResult::kCancelled;
       }
-      WaitWhilePaused(sequence_handle, "paused during Nav2 goal");
+      if (paused_)
+      {
+        if (!CancelAndWait(nav2_client_, nav2_goal_handle, result_future, "Nav2 goal"))
+        {
+          PublishSequenceFeedback(sequence_handle, "failed",
+                                  "failed to cancel Nav2 goal for pause");
+          return GoalRunResult::kFatal;
+        }
+        return GoalRunResult::kPaused;
+      }
       if (result_future.wait_for(100ms) == std::future_status::ready)
       {
         const auto wrapped = result_future.get();
-        return wrapped.code == rclcpp_action::ResultCode::SUCCEEDED;
+        return wrapped.code == rclcpp_action::ResultCode::SUCCEEDED ? GoalRunResult::kSucceeded
+                                                                    : GoalRunResult::kFailed;
       }
       PublishSequenceFeedback(sequence_handle, "navigating", "Nav2 goal active");
     }
-    return false;
+    return GoalRunResult::kCancelled;
   }
 
-  bool
-  RunWaypointFollowerSequence(const std::vector<geometry_msgs::msg::PoseStamped> &goals,
-                              const std::shared_ptr<GoalHandleNavigateSequence> &sequence_handle,
-                              int &succeeded, int &failed)
+  bool RunWaypointFollowerSequence(
+      const std::vector<geometry_msgs::msg::PoseStamped> &goals,
+      const std::shared_ptr<GoalHandleNavigateSequence> &sequence_handle, int &succeeded,
+      int &failed)
   {
     std::size_t start_index = 0;
     while (rclcpp::ok() && start_index < goals.size())
@@ -403,6 +542,10 @@ private:
         return false;
       }
       WaitWhilePaused(sequence_handle, "paused before waypoint follower goal");
+      if (!rclcpp::ok() || sequence_handle->is_canceling() || cancelled_)
+      {
+        return false;
+      }
 
       FollowWaypoints::Goal follower_goal;
       follower_goal.number_of_loops = 1;
@@ -427,13 +570,23 @@ private:
       auto goal_future = waypoint_follower_client_->async_send_goal(follower_goal, goal_options);
       if (!WaitForFuture(goal_future, sequence_handle, "waiting for Nav2 FollowWaypoints goal"))
       {
-        return false;
+        if (sequence_handle->is_canceling() || cancelled_)
+        {
+          return false;
+        }
+        const auto remaining = static_cast<int>(goals.size() - start_index);
+        failed += remaining;
+        AddFailedGoals(remaining);
+        PublishSequenceFeedback(sequence_handle, "failed",
+                                "timed out waiting for Nav2 FollowWaypoints goal");
+        return true;
       }
       auto follower_handle = goal_future.get();
       if (!follower_handle)
       {
-        failed += static_cast<int>(goals.size() - start_index);
-        AddFailedGoals(static_cast<int>(goals.size() - start_index));
+        const auto remaining = static_cast<int>(goals.size() - start_index);
+        failed += remaining;
+        AddFailedGoals(remaining);
         PublishSequenceFeedback(sequence_handle, "failed", "Nav2 FollowWaypoints rejected goal");
         return true;
       }
@@ -443,24 +596,35 @@ private:
       {
         if (sequence_handle->is_canceling() || cancelled_)
         {
-          waypoint_follower_client_->async_cancel_goal(follower_handle);
+          CancelAndWait(waypoint_follower_client_, follower_handle, result_future,
+                        "FollowWaypoints goal");
           return false;
         }
         if (paused_)
         {
-          waypoint_follower_client_->async_cancel_goal(follower_handle);
-          // 必须等待取消真正落地：否则下一个目标会被 Nav2 以
-          // “已有活动目标”拒绝，暂停+恢复会把剩余路点全判失败。
-          const auto cancel_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-          while (rclcpp::ok() && std::chrono::steady_clock::now() < cancel_deadline)
+          if (!CancelAndWait(waypoint_follower_client_, follower_handle, result_future,
+                             "FollowWaypoints goal"))
           {
-            if (result_future.wait_for(100ms) == std::future_status::ready)
-            {
-              break;
-            }
+            const auto remaining = static_cast<int>(goals.size() - start_index);
+            failed += remaining;
+            AddFailedGoals(remaining);
+            PublishSequenceFeedback(sequence_handle, "failed",
+                                    "failed to cancel FollowWaypoints goal for pause");
+            return true;
           }
-          WaitWhilePaused(sequence_handle, "paused during waypoint follower goal");
-          start_index = static_cast<std::size_t>(std::max(0, CurrentGoalIndex()));
+          const auto resume_index = std::min<std::size_t>(
+              static_cast<std::size_t>(std::max(0, CurrentGoalIndex())), goals.size());
+          if (resume_index > start_index)
+          {
+            const auto completed = static_cast<int>(resume_index - start_index);
+            succeeded += completed;
+            AddSucceededGoals(completed);
+          }
+          start_index = resume_index;
+          if (start_index < goals.size())
+          {
+            WaitWhilePaused(sequence_handle, "paused during waypoint follower goal");
+          }
           break;
         }
         if (result_future.wait_for(100ms) == std::future_status::ready)
@@ -492,11 +656,12 @@ private:
                                 "Nav2 FollowWaypoints active");
       }
     }
-    return true;
+    return rclcpp::ok();
   }
 
-  bool RunSimulatedGoal(const geometry_msgs::msg::PoseStamped &pose,
-                        const std::shared_ptr<GoalHandleNavigateSequence> &goal_handle)
+  GoalRunResult RunSimulatedGoal(
+      const geometry_msgs::msg::PoseStamped &pose,
+      const std::shared_ptr<GoalHandleNavigateSequence> &goal_handle)
   {
     if (simulated_motion_enabled_)
     {
@@ -508,11 +673,12 @@ private:
                           "refusing to report navigation success without motion");
     PublishSequenceFeedback(goal_handle, "failed",
                             "simulated navigation unavailable: simulated_motion_enabled=false");
-    return false;
+    return GoalRunResult::kFailed;
   }
 
-  bool RunSimulatedMotionGoal(const geometry_msgs::msg::PoseStamped &pose,
-                              const std::shared_ptr<GoalHandleNavigateSequence> &goal_handle)
+  GoalRunResult RunSimulatedMotionGoal(
+      const geometry_msgs::msg::PoseStamped &pose,
+      const std::shared_ptr<GoalHandleNavigateSequence> &goal_handle)
   {
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::duration<double>(simulated_goal_timeout_s_);
@@ -521,14 +687,18 @@ private:
       if (goal_handle->is_canceling() || cancelled_)
       {
         PublishZeroSimulatedCmd();
-        return false;
+        return GoalRunResult::kCancelled;
       }
-      WaitWhilePaused(goal_handle, "paused during simulated motion");
+      if (paused_)
+      {
+        PublishZeroSimulatedCmd();
+        return GoalRunResult::kPaused;
+      }
       const auto command = BuildSimulatedMotionCommand(pose);
       if (command.reached)
       {
         PublishZeroSimulatedCmd();
-        return true;
+        return GoalRunResult::kSucceeded;
       }
       simulated_cmd_publisher_->publish(command.twist);
       PublishSequenceFeedback(goal_handle, "navigating",
@@ -537,8 +707,12 @@ private:
       std::this_thread::sleep_for(50ms);
     }
     PublishZeroSimulatedCmd();
+    if (!rclcpp::ok())
+    {
+      return GoalRunResult::kCancelled;
+    }
     PublishSequenceFeedback(goal_handle, "failed", "simulated motion timed out");
-    return false;
+    return GoalRunResult::kFailed;
   }
 
   struct SimulatedMotionCommand
@@ -584,6 +758,26 @@ private:
     return command;
   }
 
+  template <typename ClientT, typename GoalHandleT, typename ResultFutureT>
+  bool CancelAndWait(ClientT &client, const GoalHandleT &goal_handle,
+                     ResultFutureT &result_future, const char *context)
+  {
+    client->async_cancel_goal(goal_handle);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (rclcpp::ok() && std::chrono::steady_clock::now() < deadline)
+    {
+      if (result_future.wait_for(100ms) == std::future_status::ready)
+      {
+        return true;
+      }
+    }
+    if (rclcpp::ok())
+    {
+      RCLCPP_ERROR(get_logger(), "timed out waiting for %s cancellation", context);
+    }
+    return false;
+  }
+
   template <typename FutureT>
   bool WaitForFuture(FutureT &future,
                      const std::shared_ptr<GoalHandleNavigateSequence> &goal_handle,
@@ -606,7 +800,6 @@ private:
                      static_cast<long>(timeout.count()));
         return false;
       }
-      WaitWhilePaused(goal_handle, message);
       if (future.wait_for(100ms) == std::future_status::ready)
       {
         return true;
@@ -663,6 +856,11 @@ private:
                      const std::string &message)
   {
     active_ = false;
+    paused_ = false;
+    if (!rclcpp::ok())
+    {
+      return;
+    }
     const int total = TotalGoals();
     AddFailedGoals(total);
     {
@@ -684,6 +882,11 @@ private:
                        const int succeeded, const int failed)
   {
     active_ = false;
+    paused_ = false;
+    if (!rclcpp::ok())
+    {
+      return;
+    }
     // 取消只统计一次：剩余未完成路点计入失败，不再额外 +1（避免重复计数）。
     const int total = TotalGoals();
     const int cancelled_remaining = std::max(0, total - succeeded - failed);
@@ -700,7 +903,15 @@ private:
     result->succeeded_goals = succeeded;
     result->failed_goals = failed + cancelled_remaining;
     result->state = "cancelled";
-    goal_handle->canceled(result);
+    if (goal_handle->is_canceling())
+    {
+      goal_handle->canceled(result);
+    }
+    else
+    {
+      // 服务取消可能在 action cancel 请求之前到达；避免非法状态迁移抛异常。
+      goal_handle->abort(result);
+    }
   }
 
   int CurrentGoalIndex() const
@@ -811,6 +1022,8 @@ private:
   // 以下共享字段由 stats_mutex_ 保护：Execute 在独立线程执行，
   // PublishState 定时器与服务回调在执行器线程执行。
   mutable std::mutex stats_mutex_;
+  mutable std::mutex worker_mutex_;
+  std::thread worker_thread_;
   int current_goal_index_ = 0;
   int total_goals_ = 0;
   std::string previous_state_ = "initializing";

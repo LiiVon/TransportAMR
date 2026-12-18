@@ -119,6 +119,7 @@ install(DIRECTORY config launch
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  find_package(launch_testing_ament_cmake REQUIRED)
   ament_add_gtest(mission_profile_test test/mission_profile_test.cpp)
   target_link_libraries(mission_profile_test robot_tasks_mission_profile)
   ament_add_gtest(mission_profile_builders_test test/mission_profile_builders_test.cpp)
@@ -197,6 +198,7 @@ if(BUILD_TESTING)
   target_link_libraries(facility_workflow_test robot_tasks_mission_profile)
   ament_add_gtest(station_sequence_workflow_test test/station_sequence_workflow_test.cpp)
   target_link_libraries(station_sequence_workflow_test robot_tasks_mission_profile)
+  add_launch_test(test/test_navigate_sequence_lifecycle.launch.py TIMEOUT 60)
 endif()
 
 ament_export_include_directories(include)
