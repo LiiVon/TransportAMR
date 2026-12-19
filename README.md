@@ -70,7 +70,7 @@ flowchart TB
 | `gazebo/` `demo/` `laser/` `imu/` `sim/` | 仿真桥接、展示编排、各类传感器实现 |
 | `math/` `config/` | 通用工具与常量 |
 | `nodes/` | 可执行入口（`main` + 订阅/参数/定时器） |
-| `impl/` | 节点的分段实现细节（编译单元内部） |
+| `impl/` | 节点的领域实现源文件（按业务域拆分） |
 
 原则：`nodes/` 只做装配，算法放 `core/`，流程放 `workflow/`，数据放 `model/`；
 单文件不超过 1500 行，命名与目录结构由 `tools/check_conventions.py` 强制校验。
@@ -173,7 +173,7 @@ tools/smoke_operator_api.sh     # 14 个 REST 端点冒烟，末尾输出 OPERAT
 
 ### 已验证的行为约束
 
-以下约束是必须保持的目标约束；当前自动化覆盖与待补项见 `docs/14_项目优化需求.md`，未补齐前不能声称已全部由测试守护：
+以下约束是必须保持的目标约束，其中可自动化部分由单元测试、launch 测试、CI 与 `tools/check_conventions.py` 守护：
 
 | 约束 | 说明 |
 |---|---|
@@ -230,8 +230,7 @@ xdg-open http://127.0.0.1:18080/
 tools/smoke_operator_api.sh   # 健康/车队/设施/事件/批量下单/重排/400 校验
 ```
 
-北向协议与设施适配器位于 `tools/adapters/`（VDA5050 file/MQTT/即时动作、PLC、外部回调），
-说明见 `tools/adapters/README.md`。
+北向协议与设施适配器位于 `tools/adapters/`（VDA5050 file/MQTT/即时动作、PLC、外部回调）。
 
 ## 7. 接口约定
 
@@ -244,8 +243,8 @@ tools/smoke_operator_api.sh   # 健康/车队/设施/事件/批量下单/重排/
 | 任务/业务 | `/mission/state`、`/facility/payload_state`、Action `/mission/navigate_sequence` |
 | 服务 | `/chassis/set_mode`、`/chassis/clear_odometry`、`/mission/enqueue`、`/facility/reserve_resource`、`/business/submit_order`、`/navigation/list_maps`、`/site/activate` |
 
-完整清单见 `docs/需求文档.md` 第 5 节、各包 `README.md` 与
-`robot_utils/include/robot_utils/config/topic_names.hpp`。
+完整清单以 `src/robot_utils/config/names.yaml` 及生成的
+`robot_utils/include/robot_utils/config/{topic,service,action}_names.hpp` 为准。
 
 ## 8. 目录速查
 
@@ -266,7 +265,7 @@ src/
 └── robot_bringup/         # launch/ config/ test/
 ```
 
-每个包的详细分层、接口与启动方式见该包目录下的 `README.md`。
+各包职责、依赖与启动入口可通过目录结构和 `CMakeLists.txt` 直接定位。
 
 ## 9. 命名与代码规范
 
@@ -287,32 +286,9 @@ src/
 源码注释采用 Doxygen 风格（`@file` / `@brief` / `@details` / `@param` / `@return`）
 
 C++ 代码风格由仓库根 `.clang-format` 统一：**Allman 大括号 + 2 空格缩进 + 行宽 100 +
-Doxygen 注释保留**；全量格式化执行 `tools/format_cpp.sh`（幂等，含 `.inc` 类片段）：
+Doxygen 注释保留**；全量格式化执行 `tools/format_cpp.sh`：
 
 ```bash
 clang-format -i <文件>        # 单文件
 tools/format_cpp.sh           # 全仓库
 ```
-
-## 10. 文档索引
-
-| 文档 | 内容 |
-|---|---|
-| `docs/README.md` | 新文档总入口与推荐学习顺序 |
-| `docs/00_学习指南.md` | 学习方法、产物和评分标准 |
-| `docs/01_项目全景.md` | 项目目标、四条主线、三层架构与端到端链路 |
-| `docs/02_ROS2与工程结构.md` | ROS 2 最小知识、包结构和 launch |
-| `docs/03_接口与通信.md` | 7 个接口包、msg/srv/action、QoS、命名 |
-| `docs/04_底盘与硬件抽象.md` | 协议、传输、运动学、adapter、里程计 |
-| `docs/05_传感器与里程计.md` | 激光、IMU、fake scan、EKF、TF |
-| `docs/06_速度安全与故障闭环.md` | twist_mux、安全闸门、健康监控、故障监督 |
-| `docs/07_路径跟踪与导航.md` | Pure Pursuit、Stanley、Nav2、地图与区域 |
-| `docs/08_任务调度与资源管理.md` | 订单、队列、工作流、资源清理、导航降级 |
-| `docs/09_仿真评测与编排.md` | mock/Gazebo、评测、bringup |
-| `docs/10_端到端与面试.md` | 端到端链路、失败分支与面试追问 |
-| `docs/11_速查表.md` | 话题、服务、状态、文件和命令速查 |
-| `docs/12_工程约束与已知问题.md` | 工程约束、静态事实、验证边界和欠账 |
-| `docs/13_简历项目介绍.md` | 简历项目介绍、精简版与事实边界 |
-| `docs/需求文档.md` | 需求基线兼容入口 |
-| `docs/archive/2026-12-08-legacy/` | 重构前历史文档，仅用于追溯 |
-| 各包 `README.md` | 该包职责、分层、接口、启动方式、约束与测试 |
