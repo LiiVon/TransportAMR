@@ -36,6 +36,7 @@ def generate_test_description():
 
 class FakeNavigateSequenceServer:
     def __init__(self, node, callback_group):
+        self._context = node.context
         self.goal_attempts = 0
         self.canceled_count = 0
         self.active_goals = 0
@@ -68,7 +69,7 @@ class FakeNavigateSequenceServer:
                 result.succeeded_goals = 1
                 goal_handle.succeed()
                 return result
-            while rclpy.ok() and not goal_handle.is_cancel_requested:
+            while self._context.ok() and not goal_handle.is_cancel_requested:
                 time.sleep(0.05)
             if goal_handle.is_cancel_requested:
                 self.canceled_count += 1

@@ -40,6 +40,7 @@ class FakeNavigateToPoseServer:
     """可控的 NavigateToPose action 桩：支持挂起、取消和成功。"""
 
     def __init__(self, node, callback_group):
+        self._context = node.context
         self.goal_attempts = 0
         self.canceled_count = 0
         self.active_goals = 0
@@ -69,7 +70,7 @@ class FakeNavigateToPoseServer:
                 return NavigateToPose.Result()
             feedback = NavigateToPose.Feedback()
             feedback.distance_remaining = 1.0
-            while rclpy.ok() and not goal_handle.is_cancel_requested:
+            while self._context.ok() and not goal_handle.is_cancel_requested:
                 goal_handle.publish_feedback(feedback)
                 time.sleep(0.05)
             if goal_handle.is_cancel_requested:
