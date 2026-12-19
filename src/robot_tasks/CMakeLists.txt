@@ -88,7 +88,17 @@ target_link_libraries(robot_tasks_behavior_trees
 add_executable(navigate_sequence_server_node src/nodes/navigate_sequence_server_node.cpp)
 ament_target_dependencies(navigate_sequence_server_node robot_interfaces_navigation robot_interfaces_facility robot_interfaces_mission robot_interfaces_fleet robot_interfaces_business robot_interfaces_site rclcpp rclcpp_action geometry_msgs nav_msgs nav2_msgs std_msgs std_srvs  robot_interfaces_core robot_utils)
 
-add_executable(mission_runner_node src/nodes/mission_runner_node.cpp src/estimator/nav2_path_estimator.cpp)
+add_executable(mission_runner_node
+  src/nodes/mission_runner_node.cpp
+  src/impl/mission_runner_adapters.cpp
+  src/impl/mission_runner_queue_control.cpp
+  src/impl/mission_runner_catalog_services.cpp
+  src/impl/mission_runner_station_operations.cpp
+  src/impl/mission_runner_estimation_charging.cpp
+  src/impl/mission_runner_dispatch.cpp
+  src/impl/mission_runner_runtime_control.cpp
+  src/estimator/nav2_path_estimator.cpp)
+target_include_directories(mission_runner_node PRIVATE src/impl)
 target_link_libraries(mission_runner_node robot_tasks_mission_profile robot_tasks_behavior_trees)
 ament_target_dependencies(mission_runner_node robot_interfaces_core robot_interfaces_site ament_index_cpp rclcpp rclcpp_action geometry_msgs nav_msgs nav2_msgs std_srvs  robot_interfaces_business robot_interfaces_facility robot_interfaces_fleet robot_interfaces_mission robot_interfaces_navigation robot_navigation robot_utils)
 

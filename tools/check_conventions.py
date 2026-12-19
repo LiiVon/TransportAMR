@@ -3,7 +3,7 @@
 
 检查项：
   1. 禁止版本号前缀式命名（标识符/路径）、_srv_ 后缀、_pub/_sub 缩写、data_/tmp_ 占位名
-  2. 单个 C++ 源文件不超过 1500 行
+  2. 单个 C++ 源文件不超过 1500 行，禁止使用 `.inc` 片段拼接类体
   3. 目录分层：`include/<包名>/` 与 `src/` 根层不得堆放散装源文件
   4. 关键对外名字必须存在（topic / service / action 常量抽查）
 用法：
@@ -191,6 +191,9 @@ def main() -> int:
         if not path.is_file():
             continue
         if path.suffix not in SRC_EXT:
+            continue
+        if path.suffix == ".inc":
+            problems.append(f"{path}: 禁止使用 .inc 片段拼接类体，请拆成真实源文件")
             continue
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
