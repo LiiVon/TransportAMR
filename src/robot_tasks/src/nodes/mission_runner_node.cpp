@@ -189,18 +189,6 @@ namespace
     return pose;
   }
 
-  double PathLength(const nav_msgs::msg::Path &path)
-  {
-    double distance_m = 0.0;
-    for (std::size_t i = 1; i < path.poses.size(); ++i)
-    {
-      const auto &previous = path.poses[i - 1].pose.position;
-      const auto &current = path.poses[i].pose.position;
-      distance_m += std::hypot(current.x - previous.x, current.y - previous.y);
-    }
-    return distance_m;
-  }
-
   std::string SanitizeId(const std::string &value)
   {
     std::string result;

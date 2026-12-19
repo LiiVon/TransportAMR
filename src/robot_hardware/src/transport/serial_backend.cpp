@@ -6,6 +6,7 @@
 
 #include "robot_hardware/transport/serial_backend.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>

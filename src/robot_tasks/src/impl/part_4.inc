@@ -623,7 +623,7 @@
 
   std::optional<double>
   PreferredPathDistanceOverride(const robot_tasks::MissionProfile &profile,
-                                const std::optional<double> fallback_distance_m)
+                                const std::optional<double> fallback_distance_m) const
   {
     const auto nav2_distance_m = TryComputeNav2PathDistance(profile);
     if (nav2_distance_m.has_value())
@@ -633,7 +633,7 @@
     return fallback_distance_m;
   }
 
-  std::optional<double> TryComputeNav2PathDistance(const robot_tasks::MissionProfile &profile)
+  std::optional<double> TryComputeNav2PathDistance(const robot_tasks::MissionProfile &profile) const
   {
     if (!estimate_use_nav2_path_ || profile.waypoints.size() < 2U || !nav2_path_estimator_)
     {
